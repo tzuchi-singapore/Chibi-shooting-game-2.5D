@@ -360,7 +360,33 @@ async function makeRigProp(id, size, rotY = 0) { // like makeProp but keeps skin
   inner.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
   wrap.updateMatrixWorld(true); b = new THREE.Box3().setFromObject(wrap); return { obj: wrap, inner, sy: b.max.y - b.min.y, parts: rigParts(wrap) };
 }
-const MODEL_FWD = { wv_drone: Math.PI, wv_turret: Math.PI }; // yaw that makes the model face +Z (tuned per model)
+const MODEL_FWD = { wv_drone: 0, wv_turret: 0 }; // both models already face +Z (turret aim is measured from its barrel bones)
+// Drone: Tripo gave it a humanoid rig that doesn't match the propellers, so the mesh is split instead:
+// triangles inside each of the 4 fan ducts become their own spinning rotor, the rest is the rigid body.
+const DRONE_FANS = [[-0.36, 0.395, -0.274], [0.36, 0.395, -0.274], [-0.36, 0.39, 0.225], [0.36, 0.39, 0.225]], FAN_R = 0.092;
+let droneSplit = null;
+async function getDroneSplit() {
+  if (droneSplit) return droneSplit; const g = await loadGLB('wv_drone'); if (!g) return null;
+  g.scene.updateMatrixWorld(true); let src = null; g.scene.traverse(o => { if (o.isMesh && !src) src = o; }); if (!src) return null;
+  const geo = src.geometry, pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv, idx = geo.index, M = src.matrixWorld, NM = new THREE.Matrix3().getNormalMatrix(M);
+  const buckets = [0, 1, 2, 3, 4].map(() => ({ p: [], n: [], u: [] })); const v = V3(), nn = V3();
+  const tri = new Array(3), wp = [V3(), V3(), V3()]; const triCount = (idx ? idx.count : pos.count) / 3;
+  for (let t = 0; t < triCount; t++) {
+    for (let k = 0; k < 3; k++) { tri[k] = idx ? idx.getX(t * 3 + k) : t * 3 + k; wp[k].fromBufferAttribute(pos, tri[k]).applyMatrix4(M); }
+    const cx = (wp[0].x + wp[1].x + wp[2].x) / 3, cy = (wp[0].y + wp[1].y + wp[2].y) / 3, cz = (wp[0].z + wp[1].z + wp[2].z) / 3;
+    let bk = 4; for (let f = 0; f < 4; f++) { const F = DRONE_FANS[f]; if (Math.hypot(cx - F[0], cz - F[2]) < FAN_R && cy > F[1] - 0.07 && cy < F[1] + 0.07) { bk = f; break; } }
+    const B = buckets[bk], o = bk < 4 ? DRONE_FANS[bk] : [0, 0, 0];
+    for (let k = 0; k < 3; k++) { B.p.push(wp[k].x - o[0], wp[k].y - o[1], wp[k].z - o[2]); if (nor) { nn.fromBufferAttribute(nor, tri[k]).applyMatrix3(NM).normalize(); B.n.push(nn.x, nn.y, nn.z); } if (uv) B.u.push(uv.getX(tri[k]), uv.getY(tri[k])); }
+  }
+  const mk = B => { const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(B.p, 3)); if (B.n.length) gg.setAttribute('normal', new THREE.Float32BufferAttribute(B.n, 3)); else gg.computeVertexNormals(); if (B.u.length) gg.setAttribute('uv', new THREE.Float32BufferAttribute(B.u, 2)); return gg; };
+  const mat = src.material; droneSplit = { body: mk(buckets[4]), fans: buckets.slice(0, 4).map(mk), mat }; return droneSplit;
+}
+function makeDroneModel(size) { // returns { obj, rotors[] } scaled so the footprint is `size`
+  const S = droneSplit; const root = new THREE.Group(); const sc = size / 1.0; root.scale.setScalar(sc);
+  const body = new THREE.Mesh(S.body, S.mat); body.castShadow = true; root.add(body); const rotors = [];
+  S.fans.forEach((gg, f) => { const m = new THREE.Mesh(gg, S.mat); m.position.set(...DRONE_FANS[f]); m.castShadow = true; root.add(m); rotors.push({ o: m, axis: V3(0, 1, 0), dir: f === 0 || f === 3 ? 1 : -1 }); }); // diagonal pairs spin opposite ways
+  return { obj: root, rotors };
+}
 async function swapProp(grp, stand, id, size, x = 0, z = 0) { if (!(await optProp(id))) return; const p = await makeProp(id, size, rnd(0, 6.28)); if (!p) return; p.obj.traverse(o => { if (o.isMesh) o.castShadow = true; }); grp.remove(stand); grp.add(p.obj); p.obj.position.set(x, 0, z); }
 
 async function buildYard() {
@@ -501,17 +527,18 @@ function heroMul() {
 const input = { x: 0, z: 0, keys: {} };
 const stickEl = $('stick'), knobEl = $('knob'); let stickId = null, stickO = { x: 0, y: 0 };
 function stickStart(e) { if (G.state !== 'play' || G.paused) return; const t = e.changedTouches ? e.changedTouches[0] : e; if (stickId !== null) return;
-  if (e.target.closest && e.target.closest('.abtn,#pauseBtn')) return; stickId = e.changedTouches ? t.identifier : 'm'; stickO = { x: t.clientX, y: t.clientY };
+  if (e.target.closest && e.target.closest('.abtn,#pauseBtn,.overlay,button')) return; stickId = e.changedTouches ? t.identifier : 'm'; stickO = { x: t.clientX, y: t.clientY };
   stickEl.style.display = 'block'; stickEl.style.left = t.clientX + 'px'; stickEl.style.top = t.clientY + 'px'; knobEl.style.transform = ''; $('hint').classList.add('hide'); }
 function stickMove(e) { if (stickId === null) return; const list = e.changedTouches ? [...e.changedTouches] : [e]; for (const t of list) { if (e.changedTouches && t.identifier !== stickId) continue;
   let dx = t.clientX - stickO.x, dy = t.clientY - stickO.y; const d = Math.hypot(dx, dy), m = 52; if (d > m) { dx *= m / d; dy *= m / d; }
   knobEl.style.transform = `translate(${dx}px,${dy}px)`; const k = Math.min(1, d / 40); const n = Math.hypot(dx, dy) || 1; input.x = dx / n * k; input.z = dy / n * k; } }
 function stickEnd(e) { if (stickId === null) return; const list = e.changedTouches ? [...e.changedTouches] : [e]; for (const t of list) { if (e.changedTouches && t.identifier !== stickId) continue; stickId = null; input.x = input.z = 0; stickEl.style.display = 'none'; } }
 const hud = $('hud');
-hud.addEventListener('touchstart', e => { stickStart(e); }, { passive: true });
+// listen on the whole window: the HUD layer is pointer-events:none so touches fall through to the game canvas
+addEventListener('touchstart', e => { stickStart(e); }, { passive: true });
 addEventListener('touchmove', e => { stickMove(e); }, { passive: true });
 addEventListener('touchend', stickEnd); addEventListener('touchcancel', stickEnd);
-hud.addEventListener('mousedown', e => { if (!TOUCH) stickStart(e); }); addEventListener('mousemove', e => { if (!TOUCH) stickMove(e); }); addEventListener('mouseup', e => { if (!TOUCH) stickEnd(e); });
+addEventListener('mousedown', e => { if (!TOUCH) stickStart(e); }); addEventListener('mousemove', e => { if (!TOUCH) stickMove(e); }); addEventListener('mouseup', e => { if (!TOUCH) stickEnd(e); });
 addEventListener('keydown', e => { input.keys[e.code] = true; if (G.state === 'play') { if (e.code === 'Space') useNade(); if (e.code === 'KeyE' || e.code === 'KeyQ') useUlt(); if (e.code === 'Escape' || e.code === 'KeyP') togglePause(); } $('hint').classList.add('hide'); });
 addEventListener('keyup', e => { input.keys[e.code] = false; });
 function readMove() {
@@ -787,7 +814,9 @@ function updateBarrels(dt) {
   for (const b of barrels) { if (!b.alive) continue; const m = b.mesh;
     if (b.wob > 0) { b.wob = Math.max(0, b.wob - dt * 3); m.rotation.z = Math.sin(G.t * 38) * 0.09 * b.wob; m.rotation.x = Math.cos(G.t * 31) * 0.06 * b.wob; const s = 1 + b.wob * 0.08; m.scale.set(s, 1 - b.wob * 0.05, s); }
     if (b.leak && Math.random() < dt * 14) { const top = b.pos.clone().setY(1.15); if (Math.random() < 0.6) FX.emit({ pos: top, tex: 'smoke', additive: false, color: 0x3a3634, vel: V3(rnd(-.2, .2), rnd(1, 1.8), rnd(-.2, .2)), life: 1.2, size0: 0.2, size1: 0.9, floor: false }); else FX.flame(top, 0.35, 1.5); }
-    if (b.leak) { b.fuse = (b.fuse || 0) + dt; if (b.fuse > 6) hitBarrel(b, 99); } // a leaking barrel cooks off on its own
+    if (b.leak) { b.fuse = (b.fuse || 0) + dt; if (b.fuse > 6) hitBarrel(b, 99); // a leaking barrel cooks off on its own
+      if (!b.hot) { b.hot = []; m.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); b.hot.push(o.material); } }); }
+      const k = (0.35 + 0.65 * b.fuse / 6) * (0.6 + 0.4 * Math.sin(G.t * (6 + b.fuse * 3))); for (const mt of b.hot) { if (mt.emissive) { mt.emissive.setRGB(1, 0.25, 0.05); mt.emissiveIntensity = k * 0.9; } } }
   }
 }
 function hazard(kind, x, z, r, life, dps, enemy) {
@@ -938,8 +967,8 @@ function rebuildDrones() {
     const rotors = []; for (const [x, z] of [[-.35, -.35], [.35, -.35], [-.35, .35], [.35, .35]]) { const r = new THREE.Group(); r.position.set(x, 0.1, z); const bl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.01, 0.05), blurM); r.add(bl, new THREE.Mesh(new THREE.CircleGeometry(0.2, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xcfeaff, transparent: true, opacity: 0.15, depthWrite: false }))); kick.add(r); rotors.push({ o: r, axis: V3(0, 1, 0) }); }
     const eye = new THREE.Mesh(new THREE.SphereGeometry(0.07), new THREE.MeshBasicMaterial({ color: 0xff3030 })); eye.position.set(0, -0.05, 0.25); kick.add(eye); world.add(g);
     const d = { m: g, body, kick, rotors, a: i / n * 6.28, cd: rnd(0, 0.5), yaw: 0, prev: null, recoil: 0, muzzle: V3(0, -0.1, 0.35) }; drones.push(d);
-    optProp('wv_drone').then(ok => { if (!ok) return; makeRigProp('wv_drone', 0.95, MODEL_FWD.wv_drone).then(p => { if (!p) return; kick.clear(); p.obj.position.y = -0.25; kick.add(p.obj);
-      d.rotors = p.parts.rotors.map(o => ({ o, axis: o.userData.axis })); d.glb = p; const bb = new THREE.Box3().setFromObject(p.obj); d.muzzle = V3(0, (bb.min.y + bb.max.y) * 0.35, bb.max.z); }); }); }
+    optProp('wv_drone').then(ok => ok && getDroneSplit()).then(S => { if (!S) return; const dm = makeDroneModel(0.95); kick.clear(); dm.obj.position.y = -0.22; kick.add(dm.obj);
+      d.rotors = dm.rotors; d.glb = dm; d.muzzle = V3(0, 0.1 * 0.95 - 0.22, 0.4 * 0.95); }); }
 }
 function rebuildBlades() {
   bladeObjs.forEach(b => world.remove(b)); bladeObjs.length = 0; const n = (P.skills.blades || 0) + 1;
@@ -958,7 +987,7 @@ function updateSkills(dt) {
     const fwd = vx * Math.sin(d.yaw) + vz * Math.cos(d.yaw), side = vx * Math.cos(d.yaw) - vz * Math.sin(d.yaw);
     d.kick.rotation.x = lerp(d.kick.rotation.x, clamp(fwd * 0.08, -0.35, 0.35) - d.recoil * 0.25, Math.min(1, dt * 6)); d.kick.rotation.z = lerp(d.kick.rotation.z, clamp(-side * 0.08, -0.35, 0.35), Math.min(1, dt * 6));
     d.recoil = Math.max(0, d.recoil - dt * 6); d.kick.position.z = -d.recoil * 0.12;
-    for (const r of d.rotors) r.o.rotateOnAxis(r.axis, dt * 40);
+    const rpm = 38 + (d.recoil > 0 ? 6 : 0) + Math.hypot(vx, vz) * 2; for (const r of d.rotors) r.o.rotateOnAxis(r.axis, dt * rpm * (r.dir || 1));
     d.cd -= dt; if (d.cd <= 0 && best && Math.abs(lerpAngle(d.yaw, want, 1) - d.yaw) < 0.3) { d.cd = 0.45; d.recoil = 1;
       const from = d.muzzle.clone().applyMatrix4(d.kick.matrixWorld); const ang = Math.atan2(best.pos.x - from.x, best.pos.z - from.z);
       fireBullet(from, ang, { dmg: 10 + 4 * P.skills.drone, range: 12, spread: 0 }, { dmg: M.dmg, crit: M.crit }, false); FX.muzzleFlash(from, V3(Math.sin(ang), 0, Math.cos(ang)), 0.6); sfx('smg', 0.12, 1.5);
@@ -1009,11 +1038,18 @@ async function spawnTurret() {
   const legM = new THREE.MeshStandardMaterial({ color: 0x333, metalness: 0.7 }); for (let i = 0; i < 3; i++) { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.1), legM); l.position.set(Math.cos(i * 2.1) * 0.3, 0.5, Math.sin(i * 2.1) * 0.3); l.rotation.set(Math.sin(i * 2.1) * 0.4, 0, -Math.cos(i * 2.1) * 0.4); g.add(l); }
   const head = new THREE.Group(); head.position.y = 1.05; g.add(head);
   const gun = new THREE.Group(); head.add(gun); T.head = head; T.gun = gun;
-  if (await optProp('wv_turret')) { const tp = await makeRigProp('wv_turret', 1.5, MODEL_FWD.wv_turret); if (tp) { g.children.slice().forEach(c => { if (c !== head) g.remove(c); });
-    T.glb = tp; T.parts = tp.parts; const bb = new THREE.Box3().setFromObject(tp.obj);
-    if (tp.parts.head) { g.add(tp.obj); head.position.y = 0; T.boneHead = tp.parts.head; } // rigged: yaw the head bone, legs stay planted
-    else { head.position.y = 0; gun.add(tp.obj); } // no head bone: the whole model turns
-    T.muzzle = V3(0, bb.max.y * 0.62, bb.max.z + 0.05); T.muzzleY = bb.max.y * 0.62; } }
+  if (await optProp('wv_turret')) { const tp = await makeRigProp('wv_turret', 1.7, MODEL_FWD.wv_turret); if (tp) { g.children.slice().forEach(c => { if (c !== head) g.remove(c); });
+    T.glb = tp; const bones = {}; tp.obj.traverse(o => { if (o.isBone) bones[o.name] = o; });
+    const yawB = Object.values(bones).find(b => /Spine_0$/.test(b.name)), bRoot = bones.bone_6, bTip = bones.bone_9;
+    if (yawB && bRoot && bTip) { // rigged: the turntable bone turns the whole gun head, the tripod legs stay planted
+      g.add(tp.obj); head.position.y = 0; tp.obj.updateMatrixWorld(true);
+      const pv = yawB.getWorldPosition(V3()), tip = bTip.getWorldPosition(V3()), base = bRoot.getWorldPosition(V3());
+      T.boneHead = yawB; yawB.userData.rest = yawB.quaternion.clone(); yawB.userData.axis = V3(0, 1, 0).applyQuaternion(yawB.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
+      T.aim0 = Math.atan2(tip.x - pv.x, tip.z - pv.z); // the barrel's own heading at rest
+      T.barrel = bRoot; T.tip = bTip; bRoot.userData.rest = bRoot.position.clone();
+      const tipInParent = bRoot.parent.worldToLocal(tip.clone()), baseInParent = bRoot.position.clone(); T.barrelDir = tipInParent.sub(baseInParent).normalize(); T.barrelLen = tip.distanceTo(base);
+      T.muzzleY = tip.y; T.muzzle = V3(0, tip.y, -Math.hypot(tip.x - pv.x, tip.z - pv.z));
+    } else { head.position.y = 0; gun.add(tp.obj); const bb = new THREE.Box3().setFromObject(tp.obj); T.muzzle = V3(0, bb.max.y * 0.62, bb.max.z + 0.05); T.muzzleY = bb.max.y * 0.62; } } }
   else { const p = await weaponProto('m60'); if (p) { const w = cloneWeapon(p); w.scale.multiplyScalar(1.5); gun.add(w); T.muzzle = p.userData.muzzle.clone().multiplyScalar(1.5); } gun.rotation.y = Math.PI; }
   turrets.push(T); sfx('swing', 0.5, 0.6);
 }
@@ -1028,16 +1064,16 @@ function updateTurrets(dt) { const M = heroMul(); for (let i = turrets.length - 
   near(pos.x, pos.z, 16, _near); let best = null, bd = 16; for (const z of _near) { if (!z.alive) continue; const d = z.pos.distanceTo(pos); if (d < bd) { bd = d; best = z; } }
   const want = best ? Math.atan2(best.pos.x - pos.x, best.pos.z - pos.z) : t.yaw + dt * 0.8; // idle: slow scan
   let dyaw = want - t.yaw; while (dyaw > Math.PI) dyaw -= 6.283; while (dyaw < -Math.PI) dyaw += 6.283; t.yaw += clamp(dyaw, -dt * 7, dt * 7);
-  if (t.boneHead) { const b = t.boneHead; b.quaternion.copy(b.userData.rest).multiply(_tq.setFromAxisAngle(b.userData.axis, t.yaw)); }
+  if (t.boneHead) { const b = t.boneHead; b.quaternion.copy(b.userData.rest).multiply(_tq.setFromAxisAngle(b.userData.axis, t.yaw - t.aim0)); }
   else t.head.rotation.y = t.yaw;
   // 3) recoil + barrel kick
   t.recoil = Math.max(0, t.recoil - dt * 14); t.gun.position.z = -t.recoil * 0.1;
-  if (t.parts && t.parts.barrel && t.parts.barrel.userData.rest) t.parts.barrel.position.copy(t.parts.barrel.userData.rest);
+  if (t.barrel) { t.barrel.position.copy(t.barrel.userData.rest).addScaledVector(t.barrelDir, -t.recoil * t.barrelLen * 0.18); t.g.rotation.z = Math.sin(G.t * 80) * 0.006 * t.recoil; }
   const aligned = Math.abs(dyaw) < 0.25;
   if (best && aligned && t.cd <= 0) { t.cd = 0.075; t.recoil = 1; t.shots++;
-    const a = t.yaw; const from = pos.clone().add(V3(Math.sin(a) * Math.abs(t.muzzle.z), t.muzzleY ?? 1.15, Math.cos(a) * Math.abs(t.muzzle.z)));
+    const a = t.yaw; const from = t.tip ? t.tip.getWorldPosition(V3()).add(V3(Math.sin(a) * 0.12, 0, Math.cos(a) * 0.12)) : pos.clone().add(V3(Math.sin(a) * Math.abs(t.muzzle.z), t.muzzleY ?? 1.15, Math.cos(a) * Math.abs(t.muzzle.z)));
     fireBullet(from, a + rnd(-0.05, 0.05), { dmg: 26 * (1 + G.stage * 0.8), range: 16, pierce: 1 }, M, false); FX.muzzleFlash(from, V3(Math.sin(a), 0, Math.cos(a)), 1.3); sfx('ak', 0.2);
-    if (t.shots % 2 === 0) spawnDebris('casing', 'brass', pos.clone().setY((t.muzzleY ?? 1.15) - 0.05), 1, { dir: V3(Math.cos(a), 0, -Math.sin(a)), speed: 3, up: 3, life: 1.4 }); }
+    if (t.shots % 2 === 0) spawnDebris('casing', 'brass', pos.clone().setY(1.0 * t.g.scale.y + 0.1), 1, { dir: V3(Math.cos(a), 0, -Math.sin(a)), speed: 3, up: 3, life: 1.4 }); }
   // 4) overheating in the last 3 seconds: smoke, sparks, warning blink
   if (t.t < 3) { if (Math.random() < dt * 18) FX.emit({ pos: pos.clone().setY(1.3), tex: 'smoke', additive: false, color: 0x2e2b2a, vel: V3(rnd(-.3, .3), 1.6, rnd(-.3, .3)), life: 1.1, size0: 0.25, size1: 1.1, floor: false });
     if (Math.random() < dt * 4) FX.sparks(pos.clone().setY(1.0), null, 3); t.g.position.x += Math.sin(G.t * 60) * 0.004 * (3 - t.t); }
@@ -1255,5 +1291,5 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => { initAudio(); 
   let n = 0; await Promise.all(pre.map(id => loadGLB(id).then(() => { n++; $('lbar').style.width = (n / pre.length * 100) + '%'; })));
   showLoading(false); toMenu(); tick();
   // debug hook for automated tests
-  window.__waves = { G, get P() { return P; }, zombies, startRun, SAVE, applySkill, camera, renderer, scene, update, banner, dropCrate, useUlt, hitBarrel, barrels, turrets, debris };
+  window.__waves = { G, get P() { return P; }, zombies, startRun, SAVE, applySkill, camera, renderer, scene, update, banner, dropCrate, useUlt, hitBarrel, barrels, turrets, debris, set __b(v){this._b=v}, get __b(){return this._b} };
 })();

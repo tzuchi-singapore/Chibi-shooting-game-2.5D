@@ -8,6 +8,9 @@ A top-down 2.5D chibi zombie wave shooter for phone (portrait, one thumb) and PC
 - 3 stages × 10 waves: Container Yard (boss: Juggernaut), Bio Lab (boss: Abomination), Neon Street (double boss). Elite Rammer on wave 5.
 - Level up mid-run and pick power-ups: drones, saw blades, molotov rain, tesla coil, mines, split shot, piercing, explosive/cryo rounds…
 - Supply drops after each wave swap your gun. Each hero has an ultimate (Inferno Ring, Healing Shockwave, Sentry Turret, Bullet Storm) plus a grenade (Space / E on PC).
+- Tower defence: grab build kits from supply drops (or spend run coins) and tap 🛠 BUILD to place a Sentry Gun, Flame Tower, Tesla Coil, Mine Field or Barricade. Stand next to a tower and tap ⬆ to upgrade/repair it. Zombies smash towers in their way; barricades reroute the horde.
+- Every Dead Cute weapon: 17 guns in 4 rarities + 6 melee weapons (auto-swing up close). Each weapon upgrades to Lv10 (+12% damage per level).
+- Difficulty: Normal → Hard → Nightmare per stage. Zombie HP grows every wave; elite zombies roll skills (Armored, Swift, Berserker, Toxic, Volatile, Shielded, Regenerator, Splitter); bosses enrage at half health; Hard+ zombies are "evolved".
 - Coins carry over: unlock heroes and guns, and upgrade your HQ. Progress is saved on the device.
 
 Characters, zombies and weapons are the Tripo models from [Dead Cute: Last Stand](https://tzuchi-singapore.github.io/Shooting-Game/). Art by Higgsfield. Built with three.js — plain ES modules, no build step.

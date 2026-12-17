@@ -407,15 +407,17 @@ const MODEL_FWD = { wv_drone: 0, wv_turret: 0 }; // both models already face +Z 
 // Drone: Tripo gave it a humanoid rig that doesn't match the propellers, so the mesh is split instead:
 // triangles inside each of the 4 fan ducts become their own spinning rotor, the rest is the rigid body.
 const DRONE_FANS = [[-0.36, 0.395, -0.274], [0.36, 0.395, -0.274], [-0.36, 0.39, 0.225], [0.36, 0.39, 0.225]], FAN_R = 0.092;
+// world-space bind-pose position of vertex i (handles skinned + quantized meshes, where the de-quantization lives in the skeleton)
+function bindPos(src, pos, i, out) { out.fromBufferAttribute(pos, i); if (src.isSkinnedMesh) { (src.applyBoneTransform || src.boneTransform).call(src, i, out); } return out.applyMatrix4(src.matrixWorld); }
 let droneSplit = null;
 async function getDroneSplit() {
   if (droneSplit) return droneSplit; const g = await loadGLB('wv_drone'); if (!g) return null;
-  g.scene.updateMatrixWorld(true); let src = null; g.scene.traverse(o => { if (o.isMesh && !src) src = o; }); if (!src) return null;
+  g.scene.updateMatrixWorld(true); let src = null; g.scene.traverse(o => { if (o.isMesh && !src) src = o; }); if (!src) return null; if (src.isSkinnedMesh) src.skeleton.update();
   const geo = src.geometry, pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv, idx = geo.index, M = src.matrixWorld, NM = new THREE.Matrix3().getNormalMatrix(M);
   const buckets = [0, 1, 2, 3, 4].map(() => ({ p: [], n: [], u: [] })); const v = V3(), nn = V3();
   const tri = new Array(3), wp = [V3(), V3(), V3()]; const triCount = (idx ? idx.count : pos.count) / 3;
   for (let t = 0; t < triCount; t++) {
-    for (let k = 0; k < 3; k++) { tri[k] = idx ? idx.getX(t * 3 + k) : t * 3 + k; wp[k].fromBufferAttribute(pos, tri[k]).applyMatrix4(M); }
+    for (let k = 0; k < 3; k++) { tri[k] = idx ? idx.getX(t * 3 + k) : t * 3 + k; bindPos(src, pos, tri[k], wp[k]); }
     const cx = (wp[0].x + wp[1].x + wp[2].x) / 3, cy = (wp[0].y + wp[1].y + wp[2].y) / 3, cz = (wp[0].z + wp[1].z + wp[2].z) / 3;
     let bk = 4; for (let f = 0; f < 4; f++) { const F = DRONE_FANS[f]; if (Math.hypot(cx - F[0], cz - F[2]) < FAN_R && cy > F[1] - 0.07 && cy < F[1] + 0.07) { bk = f; break; } }
     const B = buckets[bk], o = bk < 4 ? DRONE_FANS[bk] : [0, 0, 0];
@@ -1121,7 +1123,8 @@ const lobs = [];
 function lob(kind, to, R, dmg) { const from = P.pos.clone().setY(1.4); const m = new THREE.Group(); world.add(m); itemProto(kind === 'molotov' ? 'molotov' : 'frag').then(p => { if (p) { const c = p.clone(true); c.scale.multiplyScalar(1.8); m.add(c); } });
   const tele = teleRing(to.x, to.z, R, kind === 'molotov' ? 0xff8a20 : 0xffc83d); lobs.push({ kind, from, to, t: 0, dur: 0.75, m, R, dmg, tele }); }
 function updateLobs(dt) { for (let i = lobs.length - 1; i >= 0; i--) { const l = lobs[i]; l.t += dt; const k = Math.min(1, l.t / l.dur); l.m.position.lerpVectors(l.from, l.to, k); l.m.position.y = lerp(l.from.y, 0.2, k) + Math.sin(k * Math.PI) * (l.h || 3.2); l.m.rotation.x += dt * 12;
-  if (k >= 1) { world.remove(l.m); world.remove(l.tele); lobs.splice(i, 1); if (l.kind === 'molotov') { hazard('fire', l.to.x, l.to.z, l.R, 4, l.dmg); sfx('fire', 0.5); boomFX(l.to.clone().setY(0.2), 1.2); } else explode(l.to.x, l.to.z, l.R, l.dmg, {}); } } }
+  if (l.kind === 'shell' && !l.wh && k > 0.7) { l.wh = true; sfx('swing', 0.35, 0.5); } if (l.kind === 'shell' && Math.random() < 0.6) FX.emit({ pos: l.m.position.clone(), tex: 'smoke', additive: false, color: 0x6a6560, life: 0.5, size0: 0.15, size1: 0.5, floor: false });
+  if (k >= 1) { world.remove(l.m); world.remove(l.tele); lobs.splice(i, 1); if (l.kind === 'shell') { for (let q = 0; q < 10; q++) FX.emit({ pos: l.to.clone().setY(0.3), tex: 'smoke', additive: false, color: 0x5a4a3a, vel: V3(rnd(-2, 2), rnd(3, 7), rnd(-2, 2)), life: rnd(0.6, 1.1), size0: 0.4, size1: 1.4, grav: 6, floor: false }); spawnDebris('scrap', 'grey', l.to.clone().setY(0.3), 3, { speed: 4, up: 7, life: 1.2, scale: 0.6 }); } if (l.kind === 'molotov') { hazard('fire', l.to.x, l.to.z, l.R, 4, l.dmg); sfx('fire', 0.5); boomFX(l.to.clone().setY(0.2), 1.2); } else explode(l.to.x, l.to.z, l.R, l.dmg, {}); } } }
 const boltMat = new THREE.LineBasicMaterial({ color: 0x9adfff, transparent: true, blending: THREE.AdditiveBlending });
 function tesla(dmg, jumps) {
   let cur = P.pos.clone(); const hit = new Set(); const pts = [cur.clone().setY(1.2)];
@@ -1194,7 +1197,8 @@ async function placeTower(type, x, z, o = {}) {
   const B = BUILDS[type]; const g = new THREE.Group(); g.position.set(x, 0, z); world.add(g);
   const T = { plot: o.plot, type, g, pos: V3(x, 0, z), lvl: 1, hp: B.hp, hpMax: B.hp, cd: 0, yaw: o.yaw ?? P.yaw, drop: o.drop === false ? 1 : 0, land: 1, recoil: 0, shots: 0, life: o.life, t: o.life || 0, temp: !!o.life, r: B.r };
   if (type === 'mines') { for (let k = 0; k < 5; k++) { const a = k / 5 * 6.28 + rnd(-.2, .2), r = k ? 1.3 : 0; placeMine(x + Math.cos(a) * r, z + Math.sin(a) * r, 1); } world.remove(g); sfx('pickup', 0.6); return null; }
-  if (T.drop < 1) { g.position.y = 7; T.tele = teleRing(x, z, B.r + 0.4, 0xffc83d); }
+  if (T.drop < 1 && isBase() && type !== 'turret') { T.drop = 1; T.rise = 0; T.riseH = 3; g.position.y = -3; }
+  else if (T.drop < 1) { g.position.y = 7; T.tele = teleRing(x, z, B.r + 0.4, 0xffc83d); }
   if (type === 'turret') await buildTurretModel(T, g); else if (type === 'flamer') await buildFlamerModel(T, g); else if (type === 'tesla') await buildTeslaModel(T, g); else if (type === 'wall') await buildWallModel(T, g);
   else if (type === 'spikes') spikeModel(T, g); else await buildEcoModel(T, g);
   if (type === 'barracks') T.units = [];
@@ -1211,10 +1215,19 @@ function placeMine(x, z, lvl) { const m = new THREE.Mesh(new THREE.CylinderGeome
   mines.push({ pos: V3(x, 0, z), m, t: 0, dmg: 90 * (1 + 0.8 * G.stage) * (1 + 0.05 * G.wave), R: 3, perm: true }); }
 function damageTower(T, dmg) { if (T.hp <= 0 || T.temp || !T.hpMax) return; T.hp -= dmg; T.hitT = 0.2; if (Math.random() < 0.4) FX.sparks(T.pos.clone().setY(1), null, 3); if (T.hp <= 0) destroyTower(T); }
 function destroyTower(T) {
-  const i = towers.indexOf(T); if (i < 0) return; towers.splice(i, 1); if (T.plot) T.plot.t = null; const ci = colliders.indexOf(T.col); if (ci >= 0) colliders.splice(ci, 1); FF.dirty = true;
+  if (T.collapse !== undefined) return; const ci = colliders.indexOf(T.col); if (ci >= 0) colliders.splice(ci, 1); FF.dirty = true; if (T.plot) T.plot.t = null;
+  if (T.bar) { T.bar.visible = T.barBg.visible = T.lvDot.visible = false; }
+  if (isBase() && !T.temp) { T.collapse = 0; boomFX(T.pos.clone().setY(0.6), 2); sfx('explosion', 0.5); toast(`💥 ${BUILDS[T.type].name} destroyed!`); collapses.push(T); return; } // sinks & crumbles
+  const i = towers.indexOf(T); if (i < 0) return; towers.splice(i, 1);
   const bp = T.pos.clone().setY(0.6); boomFX(bp, 2.5); sfx('explosion', 0.5); spawnDebris(T.type === 'wall' ? 'plank' : 'scrap', T.type === 'wall' ? 'olive' : 'metal', bp, 10, { speed: 7, up: 9, smoke: true }); world.remove(T.g);
   if (!T.temp) toast(`💥 ${BUILDS[T.type].name} destroyed!`);
 }
+const collapses = [];
+function updateCollapses(dt) { for (let i = collapses.length - 1; i >= 0; i--) { const T = collapses[i]; T.collapse += dt; const k = Math.min(1, T.collapse / 1.1);
+  T.g.position.y = -k * k * 2.2; T.g.rotation.z = k * 0.35 * (T.pos.x > 0 ? 1 : -1); T.g.rotation.x = k * 0.15;
+  if (Math.random() < 0.8) FX.emit({ pos: V3(T.pos.x + rnd(-1.3, 1.3), 0.2, T.pos.z + rnd(-1.3, 1.3)), tex: 'smoke', additive: false, color: 0x8a7a6a, vel: V3(rnd(-1.5, 1.5), rnd(0.5, 2), rnd(-1.5, 1.5)), life: 1.3, size0: 0.6, size1: 2.4, drag: 2, floor: false });
+  if (Math.random() < dt * 6) spawnDebris(T.type === 'wall' ? 'plank' : 'scrap', T.type === 'wall' ? 'olive' : 'metal', T.pos.clone().setY(1), 2, { speed: 4, up: 5 });
+  if (k >= 1) { world.remove(T.g); collapses.splice(i, 1); const j = towers.indexOf(T); if (j >= 0) towers.splice(j, 1); decal(scorchMat, T.pos.x, T.pos.z, 3); } } }
 const _tq = new THREE.Quaternion();
 function nearestZombie(pos, R) { near(pos.x, pos.z, R, _near); let best = null, bd = R; for (const z of _near) { if (!z.alive || z.rise > 0.2) continue; const d = Math.hypot(z.pos.x - pos.x, z.pos.z - pos.z); if (d < bd) { bd = d; best = z; } } return best; }
 function aimTower(t, best, dt, speed = 7) {
@@ -1227,9 +1240,16 @@ function updateTowers(dt) { const M = heroMul(); if (FF.dirty) { FF.dirty = fals
   for (let i = towers.length - 1; i >= 0; i--) { const t = towers[i]; const pos = t.g.position;
   if (t.drop < 1) { t.drop += dt * 2.6; pos.y = Math.max(0, 7 * (1 - t.drop * t.drop)); if (t.drop >= 1) { pos.y = 0; t.land = 0; if (t.tele) world.remove(t.tele); shake(0.3); sfx('door', 0.5);
       for (let k = 0; k < 10; k++) { const a = k / 10 * 6.28; FX.emit({ pos: V3(pos.x + Math.cos(a) * 0.5, 0.15, pos.z + Math.sin(a) * 0.5), tex: 'smoke', additive: false, color: 0xb0a898, vel: V3(Math.cos(a) * 3, 0.5, Math.sin(a) * 3), life: 0.8, size0: 0.4, size1: 1.4, drag: 3, floor: false }); } } continue; }
+  if (t.rise !== undefined && t.rise < 1) { t.rise = Math.min(1, t.rise + dt / 1.3); const e = 1 - Math.pow(1 - t.rise, 3); pos.y = -t.riseH * (1 - e); t.g.rotation.z = Math.sin(t.rise * 30) * 0.02 * (1 - t.rise);
+      if (Math.random() < 0.7) FX.emit({ pos: V3(pos.x + rnd(-1.4, 1.4), 0.15, pos.z + rnd(-1.4, 1.4)), tex: 'smoke', additive: false, color: 0xb0a090, vel: V3(rnd(-1, 1), rnd(0.6, 1.6), rnd(-1, 1)), life: 1, size0: 0.5, size1: 1.8, drag: 2, floor: false });
+      if (Math.random() < dt * 8) { FX.sparks(V3(pos.x + rnd(-1, 1), rnd(0.3, 1.4), pos.z + rnd(-1, 1)), null, 3); sfx('hit', 0.12, 1.6); } if (t.rise >= 1) { t.land = 0; shake(0.15); sfx('door', 0.35); } continue; }
+  if (t.collapse !== undefined) continue;
   if (t.land < 1) { t.land += dt * 3; const k = Math.sin(Math.min(1, t.land) * Math.PI); t.g.scale.set(1 + k * 0.12, 1 - k * 0.15, 1 + k * 0.12); if (t.land < 1) continue; t.g.scale.set(1, 1, 1); }
   if (t.bar) { const f = Math.max(0, t.hp / t.hpMax); t.bar.scale.x = 1.3 * f; t.bar.position.x = -0.65 * (1 - f); t.bar.material.color.setHSL(0.33 * f, 1, 0.5); t.lvDot.material.color.set(t.lvl === 1 ? 0xb0b0b0 : t.lvl === 2 ? 0x4aa8ff : 0xffa21c); }
   if (t.hitT > 0) { t.hitT -= dt; t.g.position.x = t.pos.x + Math.sin(G.t * 70) * 0.03; } else t.g.position.x = t.pos.x;
+  if (t.hpMax && !t.temp && t.hp < t.hpMax * 0.5) { if (t.topY === undefined) t.topY = new THREE.Box3().setFromObject(t.g).max.y * 0.8; const top = t.topY, sev = t.hp < t.hpMax * 0.25 ? 2 : 1;
+    if (Math.random() < dt * 6 * sev) FX.emit({ pos: V3(pos.x + rnd(-.5, .5), top, pos.z + rnd(-.5, .5)), tex: 'smoke', additive: false, color: 0x2e2b2a, vel: V3(rnd(-.3, .3), rnd(1.2, 2), rnd(-.3, .3)), life: 1.6, size0: 0.4, size1: 1.8, floor: false });
+    if (sev > 1 && Math.random() < dt * 10) FX.flame(V3(pos.x + rnd(-.6, .6), top * 0.7, pos.z + rnd(-.6, .6)), 0.7, 1.5); if (sev > 1 && Math.random() < dt * 2) FX.sparks(V3(pos.x, top * 0.6, pos.z), null, 2); }
   const P2 = towerPow(t); t.cd -= dt;
   if (t.type === 'turret') {
     const best = nearestZombie(pos, BUILDS.turret.range * (1 + 0.1 * (t.lvl - 1))); const aligned = aimTower(t, best, dt);
@@ -1312,7 +1332,7 @@ function updateUpgradePrompt() {
   b.innerHTML = `⬆ ${BUILDS[nearT.type].name} Lv${nearT.lvl + 1}<br><small>💰 ${c}${nearT.hp < nearT.hpMax ? ' · repairs' : ''}${income(nearT) ? ' · +' + (income({ type: nearT.type, lvl: nearT.lvl + 1 }) - income(nearT)) + ' gold/day' : ''}${nearT.type === 'barracks' && soldierCount({ lvl: nearT.lvl + 1 }) > soldierCount(nearT) ? ' · +1 soldier' : ''}</small>`; b.classList.toggle('off', P.coins < c);
 }
 function upgradeNear() { const t = nearT; if (!t || t.lvl >= maxLvl()) return; const c = upCost(t); if (P.coins < c) { toast('Need 💰' + c); return; } P.coins -= c; t.lvl++; t.hpMax *= 1.4; t.hp = t.hpMax;
-  t.g.scale.setScalar(1 + (t.lvl - 1) * 0.08); FX.emit({ pos: t.pos.clone().setY(1), tex: 'ring', life: 0.4, size0: 0.5, size1: 4, color: 0xffc83d }); sfx('ding', 0.7); toast(`${BUILDS[t.type].name} upgraded to Lv${t.lvl}!`); }
+  t.g.scale.setScalar(1 + (t.lvl - 1) * 0.06); t.land = 0; t.topY = undefined; FX.emit({ pos: t.pos.clone().setY(1), tex: 'ring', life: 0.4, size0: 0.5, size1: 4, color: 0xffc83d }); for (let k = 0; k < 16; k++) FX.emit({ pos: t.pos.clone().add(V3(rnd(-1, 1), rnd(0.2, 2), rnd(-1, 1))), tex: 'spark', color: 0xffd23a, vel: V3(0, rnd(1.5, 3.5), 0), life: rnd(0.6, 1.1), size0: 0.14, size1: 0.02, floor: false }); sfx('ding', 0.7); toast(`${BUILDS[t.type].name} upgraded to Lv${t.lvl}!`); }
 
 // ============================================================
 //  BASE DEFENSE MODE (Duck Survival style): build by day, defend by night
@@ -1328,6 +1348,28 @@ Object.assign(BUILDS, {
 });
 const PLOT_OPTS = { wall: ['wall', 'spikes', 'tesla'], def: ['turret', 'tesla', 'flamer', 'mortar', 'barracks'], eco: ['goldmine', 'camp', 'barracks'] };
 const plots = [], units = []; let HQ = null;
+// The mortar's rig only moves its crank, so the mesh is split by geometry: deck (static), head (yaw on the turntable),
+// tube (pitch on its trunnion). Model space: barrel points +Z, breech ~(0,.30,-.20), muzzle ~(0,.69,.28).
+const MORTAR = { headY: 0.215, headR: 0.33, breech: [0, 0.30, -0.20], muzzle: [0, 0.69, 0.28], trunnion: [0, 0.40, -0.02], tubeR: 0.11 };
+MORTAR.rest = Math.atan2(MORTAR.muzzle[1] - MORTAR.breech[1], MORTAR.muzzle[2] - MORTAR.breech[2]);
+let mortarSplit = null;
+async function getMortarSplit() {
+  if (mortarSplit) return mortarSplit; const g = await loadGLB('wv_mortar'); if (!g) return null;
+  g.scene.updateMatrixWorld(true); let src = null; g.scene.traverse(o => { if (o.isMesh && !src) src = o; }); if (!src) return null; if (src.isSkinnedMesh) src.skeleton.update();
+  const geo = src.geometry, pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv, idx = geo.index, M = src.matrixWorld, NM = new THREE.Matrix3().getNormalMatrix(M);
+  const B = MORTAR.breech, Mz = MORTAR.muzzle, ax = V3(Mz[0] - B[0], Mz[1] - B[1], Mz[2] - B[2]); const L = ax.length(); ax.normalize();
+  const bk = [0, 1, 2].map(() => ({ p: [], n: [], u: [] })), tri = [0, 0, 0], wp = [V3(), V3(), V3()], nn = V3(), rel = V3();
+  const origins = [[0, 0, 0], [0, MORTAR.headY, 0], MORTAR.trunnion]; const tc = (idx ? idx.count : pos.count) / 3;
+  for (let t = 0; t < tc; t++) {
+    for (let k = 0; k < 3; k++) { tri[k] = idx ? idx.getX(t * 3 + k) : t * 3 + k; bindPos(src, pos, tri[k], wp[k]); }
+    const cx = (wp[0].x + wp[1].x + wp[2].x) / 3, cy = (wp[0].y + wp[1].y + wp[2].y) / 3, cz = (wp[0].z + wp[1].z + wp[2].z) / 3;
+    let b = 0; if (cy > MORTAR.headY && Math.hypot(cx, cz) < MORTAR.headR) { b = 1; rel.set(cx - B[0], cy - B[1], cz - B[2]); const tt = rel.dot(ax); if (tt > -0.04 && tt < L + 0.04 && rel.addScaledVector(ax, -tt).length() < MORTAR.tubeR) b = 2; }
+    const o = origins[b], Bk = bk[b];
+    for (let k = 0; k < 3; k++) { Bk.p.push(wp[k].x - o[0], wp[k].y - o[1], wp[k].z - o[2]); if (nor) { nn.fromBufferAttribute(nor, tri[k]).applyMatrix3(NM).normalize(); Bk.n.push(nn.x, nn.y, nn.z); } if (uv) Bk.u.push(uv.getX(tri[k]), uv.getY(tri[k])); }
+  }
+  const mk = Bk => { const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(Bk.p, 3)); if (Bk.n.length) gg.setAttribute('normal', new THREE.Float32BufferAttribute(Bk.n, 3)); else gg.computeVertexNormals(); if (Bk.u.length) gg.setAttribute('uv', new THREE.Float32BufferAttribute(Bk.u, 2)); return gg; };
+  mortarSplit = { base: mk(bk[0]), head: mk(bk[1]), tube: mk(bk[2]), mat: src.material }; return mortarSplit;
+}
 const isBase = () => G.mode === 'base';
 const maxLvl = () => isBase() ? 5 : 3;
 const income = t => t.type === 'goldmine' ? 30 + 25 * (t.lvl - 1) : t.type === 'camp' ? 20 + 15 * (t.lvl - 1) : 0;
@@ -1355,7 +1397,7 @@ async function buildOutpost() {
   HQ = { pos: V3(0, 0, H - 9), hp: 0, hpMax: 0, r: 3 };
   HQ.hpMax = HQ.hp = 5000 * (1 + 0.5 * G.stage) * (1 + 0.1 * hqLv('hp')) * DIFFS[G.diff].dmg ** 0.5;
   const hg = new THREE.Group(); hg.position.copy(HQ.pos); world.add(hg); HQ.g = hg;
-  if (await optProp('wv_hq')) { const p = await makeProp('wv_hq', 6.2); if (p) { p.obj.traverse(o => { if (o.isMesh) o.castShadow = true; }); hg.add(p.obj); } }
+  if (await optProp('wv_hq')) { const p = await makeProp('wv_hq', 6.6); if (p) { p.obj.traverse(o => { if (o.isMesh) o.castShadow = true; }); hg.add(p.obj); } }
   if (!hg.children.length) { // procedural command bunker
     const conc = new THREE.MeshStandardMaterial({ color: 0x8b8a84, roughness: 0.9 }), metal = new THREE.MeshStandardMaterial({ color: 0x4a5a3a, metalness: 0.5, roughness: 0.6 });
     const b = boxMesh(5.6, 2.4, 4.2, [conc, conc, new THREE.MeshStandardMaterial({ map: TEX.roof }), conc, conc, conc]); b.position.y = 1.2; hg.add(b);
@@ -1386,42 +1428,57 @@ function plotAt(x, z) { let best = null, bd = 1.6; for (const p of plots) { cons
 const SOLDIER_MODELS = ['bolt', 'jax', 'mei', 'rosa'];
 async function spawnSoldier(bk) {
   const useOwn = await optProp('wv_soldier'); const id = useOwn ? 'wv_soldier' : pick(SOLDIER_MODELS); const g = await loadGLB(id); if (!g || G.state !== 'play') return;
-  const c = makeChar(g, 1.45); c.sh.scale.setScalar(1.1); world.add(c.root);
-  const k = bk.units.length; const ang = (k - 1) * 0.9; const post = V3(bk.pos.x + Math.sin(ang) * 2.2, 0, bk.pos.z - 2.4 + Math.cos(ang) * 0.6);
+  const c = makeChar(g, useOwn ? 1.5 : 1.45); c.sh.scale.setScalar(1.1); world.add(c.root);
+  const k = bk.units.length, n = soldierCount(bk); const fx = clamp(bk.pos.x * 0.9, -21, 21) + (k - (n - 1) / 2) * 1.8; const post = V3(fx + rnd(-0.2, 0.2), 0, 4.2 + (k % 2) * 1.0); // rally behind the wall line
   const hpMax = 160 * (1 + 0.35 * (bk.lvl - 1)) * (1 + 0.8 * G.stage) * (1 + 0.1 * hqLv('hp'));
-  const u = { c, pos: V3(bk.pos.x, 0, bk.pos.z), post, yaw: Math.PI, hp: hpMax, hpMax, alive: true, cd: rnd(0, 0.3), ph: 0, shotT: -9, bk, vel: V3(), r: 0.4 };
+  const u = { c, pos: V3(bk.pos.x, 0, bk.pos.z + 0.8), post, yaw: Math.PI, hp: hpMax, hpMax, alive: true, cd: rnd(0, 0.3), ph: 0, shotT: -9, bk, vel: V3(), r: 0.4, mag: 24, reloadT: 0, kneel: 0, nadeT: rnd(6, 12), throwT: 0, look: 0 };
   u.gunPivot = new THREE.Group(); u.gunPivot.rotation.order = 'YXZ'; c.holder.add(u.gunPivot);
   const proto = await weaponProto(bk.lvl >= 4 ? 'scar' : 'm16'); if (proto) { const w = cloneWeapon(proto); w.scale.multiplyScalar(1.25); u.gunPivot.add(w); u.gun = w; }
   const ring = new THREE.Mesh(flatGeo, new THREE.MeshBasicMaterial({ map: TEX.ring, transparent: true, color: 0x5ad8ff, opacity: 0.5, depthWrite: false })); ring.scale.setScalar(1.1); ring.position.y = 0.03; c.root.add(ring);
   units.push(u); bk.units.push(u); FX.smokePuff(u.pos.clone(), 0.6);
 }
 const soldierCount = bk => 3 + Math.floor((bk.lvl - 1) / 2);
+const AX_X = V3(1, 0, 0);
+function kneelPose(p, k) { if (k < 0.01) return; const a = (b, v) => (p[b] || (p[b] = [])).push([AX_X, v * k]);
+  a('LeftUpLeg', -1.35); a('LeftLeg', 1.45); a('LeftFoot', -0.1); a('RightUpLeg', 0.15); a('RightLeg', 1.75); a('RightFoot', -0.5); a('Spine', 0.12); }
 function updateUnits(dt) {
   const M = heroMul();
   for (let i = units.length - 1; i >= 0; i--) { const u = units[i]; const c = u.c;
     if (!u.alive) { u.deadT += dt; c.holder.rotation.x = -Math.min(1.45, u.deadT * 5); if (u.deadT > 2.5) { world.remove(c.root); units.splice(i, 1); } continue; }
-    const tgt = nearestZombie(u.pos, 12.5); let moving = false;
-    if (tgt && segBlocked(u.pos.x, u.pos.z, tgt.pos.x, tgt.pos.z) >= 1) {
-      const want = Math.atan2(tgt.pos.x - u.pos.x, tgt.pos.z - u.pos.z); u.yaw = lerpAngle(u.yaw, want, Math.min(1, dt * 10)); u.cd -= dt;
-      if (u.cd <= 0 && Math.abs(lerpAngle(u.yaw, want, 1) - u.yaw) < 0.3) { u.cd = 0.16 * rnd(0.9, 1.1); u.shotT = G.t;
+    const tgt = nearestZombie(u.pos, 12.5); let moving = false, engaged = false;
+    const dpost = Math.hypot(u.post.x - u.pos.x, u.post.z - u.pos.z);
+    if (u.reloadT > 0) { u.reloadT -= dt; if (u.reloadT <= 0) { u.mag = 24; sfx('pump', 0.15); } }
+    if (u.throwT > 0) { u.throwT -= dt; if (u.throwT < 0.35 && !u.thrown) { u.thrown = true; const to = u.nadeTo; lobFrom(u.pos.clone().setY(1.6), to, 3.2, 60 * (1 + 0.45 * (u.bk.lvl - 1)) * (1 + 0.8 * G.stage), 0.8, 3); sfx('swing', 0.3); } }
+    if (tgt && dpost < 6 && segBlocked(u.pos.x, u.pos.z, tgt.pos.x, tgt.pos.z) >= 1) {
+      engaged = true; const want = Math.atan2(tgt.pos.x - u.pos.x, tgt.pos.z - u.pos.z); u.yaw = lerpAngle(u.yaw, want, Math.min(1, dt * 9)); u.cd -= dt; u.nadeT -= dt;
+      if (u.nadeT <= 0 && u.throwT <= 0 && u.bk.lvl >= 2) { near(tgt.pos.x, tgt.pos.z, 3, _near); if (_near.filter(z => z.alive).length >= 4) { u.nadeT = rnd(9, 14); u.throwT = 0.7; u.thrown = false; u.nadeTo = tgt.pos.clone(); } }
+      if (u.throwT <= 0 && u.reloadT <= 0 && u.cd <= 0 && Math.abs(lerpAngle(u.yaw, want, 1) - u.yaw) < 0.25 && u.kneel > 0.6) { u.cd = 0.15 * rnd(0.85, 1.15); u.shotT = G.t; u.mag--;
         const pow = (1 + 0.45 * (u.bk.lvl - 1)) * (1 + 0.8 * G.stage) * (1 + 0.04 * G.wave) * (1 + 0.08 * hqLv('atk'));
         u.gunPivot.updateWorldMatrix(true, true); const from = u.gun && u.gun.userData.muzzle ? u.gun.userData.muzzle.clone().applyMatrix4(u.gun.matrixWorld) : u.pos.clone().setY(1);
-        fireBullet(from, want + rnd(-0.05, 0.05), { dmg: 8 * pow, range: 14 }, { dmg: 1, crit: 0.05 }, false); FX.muzzleFlash(from, V3(Math.sin(want), 0, Math.cos(want)), 0.8); if (Math.random() < 0.4) sfx('rifle', 0.12); }
-    } else { const dx = u.post.x - u.pos.x, dz = u.post.z - u.pos.z, d = Math.hypot(dx, dz); if (d > 0.4) { u.vel.set(dx / d * 3.6, 0, dz / d * 3.6); u.pos.addScaledVector(u.vel, dt); u.yaw = lerpAngle(u.yaw, Math.atan2(dx, dz), Math.min(1, dt * 8)); moving = true; } else u.yaw = lerpAngle(u.yaw, Math.PI, dt * 2); }
+        fireBullet(from, want + rnd(-0.045, 0.045), { dmg: 8 * pow, range: 14 }, { dmg: 1, crit: 0.05 }, false); FX.muzzleFlash(from, V3(Math.sin(want), 0, Math.cos(want)), 0.8); if (Math.random() < 0.4) sfx('rifle', 0.12);
+        if (Math.random() < 0.5) spawnDebris('casing', 'brass', from.clone().add(V3(Math.cos(want) * 0.15, 0, -Math.sin(want) * 0.15)), 1, { dir: V3(Math.cos(want), 0, -Math.sin(want)), speed: 2.5, up: 2.5, life: 1.1, scale: 0.8 });
+        if (u.mag <= 0) { u.reloadT = 1.8; sfx('reload', 0.2); } }
+    } else { u.look += dt; if (dpost > 0.4) { const dx = u.post.x - u.pos.x, dz = u.post.z - u.pos.z; u.vel.set(dx / dpost * 3.8, 0, dz / dpost * 3.8);
+        if ((u.blockT || 0) > 0) { const sd = u.side || 1; u.vel.set(u.vel.x * 0.4 - u.vel.z * sd, 0, u.vel.z * 0.4 + u.vel.x * sd); u.blockT -= dt; } // sidestep around buildings
+        const bx = u.pos.x, bz = u.pos.z; u.pos.addScaledVector(u.vel, dt); pushOut(u.pos, u.r); if (Math.hypot(u.pos.x - bx, u.pos.z - bz) < 3.8 * dt * 0.35 && !(u.blockT > 0)) { u.blockT = 0.9; u.side = Math.random() < 0.5 ? -1 : 1; } u.yaw = lerpAngle(u.yaw, Math.atan2(dx, dz), Math.min(1, dt * 8)); moving = true; }
+      else u.yaw = lerpAngle(u.yaw, Math.PI + Math.sin(u.look * 0.5 + i) * 0.6, dt * 1.5); }
+    u.kneel += ((engaged && !moving ? 1 : 0) - u.kneel) * Math.min(1, dt * 7);
     pushOut(u.pos, u.r);
     // camp heal aura
     for (const t of towers) if (t.type === 'camp' && t.pos.distanceTo(u.pos) < 4.5) u.hp = Math.min(u.hpMax, u.hp + u.hpMax * 0.03 * dt);
-    const sp = moving ? 3.6 : 0; u.ph += dt * (2.5 + sp * 1.7);
-    c.rig.apply(survivorPose({ ph: u.ph, amp: Math.min(1, sp / 4), t: G.t + i, aim: 0, recoil: Math.max(0, 1 - (G.t - u.shotT) * 10), shove: 0, reload: 0, melee: 0, incap: false, pinned: false }));
-    c.holder.rotation.y = u.yaw; c.root.position.set(u.pos.x, 0, u.pos.z);
+    const sp = moving ? 3.8 : 0; u.ph += dt * (2.5 + sp * 1.7);
+    const pose = survivorPose({ ph: u.ph, amp: Math.min(1, sp / 4) * (1 - u.kneel), t: G.t + i, aim: u.reloadT > 0 ? 0.35 : 0, recoil: Math.max(0, 1 - (G.t - u.shotT) * 10), shove: 0, reload: u.reloadT > 0 ? 0.5 + Math.sin(G.t * 10) * 0.5 : 0, melee: u.throwT > 0 ? 1 - u.throwT / 0.7 : 0, incap: false, pinned: false });
+    kneelPose(pose, u.kneel); if (u.hitT > 0) { (pose.Spine || (pose.Spine = [])).push([AX_X, -0.35 * u.hitT / 0.15]); }
+    c.rig.apply(pose); c.holder.rotation.y = u.yaw; c.holder.position.y = -0.22 * u.kneel; c.root.position.set(u.pos.x, 0, u.pos.z);
+    u.gunPivot.visible = u.throwT <= 0;
     const hand = c.rig.hand; if (hand) { hand.updateWorldMatrix(true, false); _lp.setFromMatrixPosition(hand.matrixWorld); c.holder.worldToLocal(_lp); u.gunPivot.position.copy(_lp); u.gunPivot.rotation.set(0, Math.PI, 0); }
-    if (u.hitT > 0) { u.hitT -= dt; c.root.visible = Math.sin(G.t * 40) > 0; } else c.root.visible = true;
+    if (u.hitT > 0) u.hitT -= dt;
   }
   // barracks keep their squad topped up (one soldier every 12s at night, instantly at dawn)
   for (const t of towers) { if (t.type !== 'barracks' || t.drop < 1) continue; t.units = t.units.filter(u => u.alive); const need = soldierCount(t) - t.units.length - (t.pending || 0);
     if (need > 0) { t.reT = (t.reT ?? 1) - dt; if (t.reT <= 0 || G.phase === 'day') { t.reT = 12; t.pending = (t.pending || 0) + 1; spawnSoldier(t).finally(() => t.pending--); } } }
 }
-function hurtUnit(u, dmg) { if (!u.alive) return; u.hp -= dmg; u.hitT = 0.15; if (u.hp <= 0) { u.alive = false; u.deadT = 0; sfx('hurt', 0.3, 1.3); dmgNum(u.pos, 0, ''); } }
+function hurtUnit(u, dmg) { if (!u.alive) return; u.hp -= dmg; u.hitT = 0.15; FX.gooSplat(u.pos.clone().setY(1), 0xb02020, 2); if (u.hp <= 0) { u.alive = false; u.deadT = 0; sfx('hurt', 0.3, 1.3); u.gunPivot.visible = false; spawnDebris('scrap', 'metal', u.pos.clone().setY(0.9), 1, { speed: 2, up: 3, life: 3 }); } }
 
 // ---------- zombie targeting in base mode ----------
 const _bt = { x: 0, z: 0, kind: 'p', u: null };
@@ -1484,7 +1541,14 @@ async function buildOnPlot(type) {
 }
 async function buildEcoModel(T, g) {
   const id = T.type === 'goldmine' ? 'wv_goldmine' : T.type === 'camp' ? 'wv_camp' : T.type === 'barracks' ? 'wv_barracks' : 'wv_mortar';
-  if (await optProp(id)) { const p = await makeProp(id, T.type === 'mortar' ? 1.9 : 2.8); if (p) { p.obj.traverse(o => { if (o.isMesh) o.castShadow = true; }); g.add(p.obj); T.model = p.obj; } }
+  if (T.type !== 'mortar' && await optProp(id)) { const p = await makeProp(id, T.type === 'camp' ? 3.4 : 2.9); if (p) { p.obj.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); g.add(p.obj); T.model = p.obj; if (T.type === 'camp') T.fire = V3(0.05, 0.3, 0.15); if (T.type === 'goldmine') T.sparkle = V3(-0.5, 0.6, 0.6); } }
+  if (T.type === 'mortar' && (await optProp('wv_mortar')) && (await getMortarSplit())) { // real model, articulated
+    const S = mortarSplit, sc = 2.0; const root = new THREE.Group(); root.scale.setScalar(sc); g.add(root);
+    const base = new THREE.Mesh(S.base, S.mat); base.castShadow = base.receiveShadow = true; root.add(base);
+    const head = new THREE.Group(); head.position.set(0, MORTAR.headY, 0); root.add(head); const hm = new THREE.Mesh(S.head, S.mat); hm.castShadow = true; head.add(hm);
+    const tr = MORTAR.trunnion; const tubeP = new THREE.Group(); tubeP.position.set(tr[0], tr[1] - MORTAR.headY, tr[2]); head.add(tubeP); const tm = new THREE.Mesh(S.tube, S.mat); tm.castShadow = true; tubeP.add(tm);
+    T.head = head; T.tube = tubeP; T.tubeMesh = tm; T.real = true; T.elev = MORTAR.rest; T.root = root;
+    const mz = MORTAR.muzzle; T.muzzleTube = V3(mz[0] - tr[0], mz[1] - tr[1], mz[2] - tr[2]); T.tubeAxis = V3(0, Math.sin(MORTAR.rest), Math.cos(MORTAR.rest)); return; }
   if (T.type === 'mortar') { const head = new THREE.Group(); g.add(head); T.head = head; T.muzzleL = V3(0, 1.4, 0.4);
     if (!T.model) { const sb = new THREE.MeshStandardMaterial({ color: 0xb59a6a, roughness: 1 }); for (let i = 0; i < 10; i++) { const a = i / 10 * 6.28; const s = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.4, 4, 8).rotateZ(Math.PI / 2), sb); s.position.set(Math.cos(a) * 0.85, 0.25, Math.sin(a) * 0.85); s.rotation.y = -a; s.castShadow = true; g.add(s); }
       const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 1.3, 14), new THREE.MeshStandardMaterial({ color: 0x4a5a3a, metalness: 0.6, roughness: 0.4 })); tube.rotation.x = 0.75; tube.position.set(0, 0.85, 0.15); tube.castShadow = true; head.add(tube);
@@ -1509,17 +1573,43 @@ async function buildEcoModel(T, g) {
 function updateBaseTowers(dt) {
   for (const t of towers) { if (t.drop < 1) continue;
     if (t.type === 'goldmine' && t.wheel) t.wheel.rotation.z += dt * (G.phase === 'day' ? 2 : 0.6);
+    if (t.type === 'goldmine' && t.sparkle && Math.random() < dt * 3) FX.emit({ pos: t.pos.clone().add(t.sparkle).add(V3(rnd(-.4, .4), rnd(0, .3), rnd(-.3, .3))), tex: 'spark', color: 0xffe07a, vel: V3(0, 0.6, 0), life: 0.6, size0: 0.18, size1: 0.02, floor: false });
     if (t.type === 'camp') { if (t.fire && Math.random() < dt * 10) FX.flame(t.pos.clone().add(t.fire), 0.5, 1.2); if (P.alive && t.pos.distanceTo(P.pos) < 4.5) P.hp = Math.min(P.hpMax, P.hp + P.hpMax * 0.02 * dt); }
-    if (t.type === 'mortar') { t.cd -= dt; const R = BUILDS.mortar.range * (1 + 0.08 * (t.lvl - 1)); near(t.pos.x, t.pos.z, R, _near); let best = null, bn = 0;
-      for (const z of _near) { if (!z.alive) continue; const d = z.pos.distanceTo(t.pos); if (d < 4 || d > R) continue; let n = 0; for (const o of _near) if (o.alive && o.pos.distanceTo(z.pos) < 3) n++; if (n > bn) { bn = n; best = z; } }
-      if (best) { aimTower(t, best, dt, 4); if (t.cd <= 0) { t.cd = 2.4 / (1 + 0.1 * (t.lvl - 1)); const from = t.pos.clone().setY(1.6); const to = best.pos.clone().add(best.vel.clone().multiplyScalar(0.9));
-        lobFrom(from, to, 2.8 + 0.2 * t.lvl, 70 * towerPow(t)); FX.muzzleFlash(from, V3(0, 1, 0), 1.6); sfx('thump', 0.5); shake(0.05); if (t.tube) t.tube.position.y = 0.6; } }
-      if (t.tube) t.tube.position.y += (0.85 - t.tube.position.y) * Math.min(1, dt * 6); }
+    if (t.type === 'mortar') updateMortar(t, dt);
     if (t.type === 'spikes') { t.cd -= dt; if (t.cd <= 0) { t.cd = 0.4; near(t.pos.x, t.pos.z, 2.5, _near); for (const z of _near) if (z.alive && Math.abs(z.pos.x - t.pos.x) < 2.6 && Math.abs(z.pos.z - t.pos.z) < 1.2) { damageZombie(z, 12 * towerPow(t), false, null, 0, { pure: true }); z.slow = Math.max(z.slow, 0.5); } } }
   }
 }
-function lobFrom(from, to, R, dmg) { const m = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), new THREE.MeshStandardMaterial({ color: 0x2a2a2a, metalness: 0.6 })); world.add(m);
-  const tele = teleRing(to.x, to.z, R, 0xffa020); lobs.push({ kind: 'shell', from, to, t: 0, dur: 1.1, m, R, dmg, tele, h: 9 }); }
+// realistic mortar: pick the densest cluster, traverse the head, set elevation by range (close = steep), fire, recoil, reload
+function updateMortar(t, dt) {
+  t.cd -= dt; const R = BUILDS.mortar.range * (1 + 0.08 * (t.lvl - 1));
+  if (!t.tgt || !t.tgt.alive || t.retarget <= 0) { t.retarget = 0.8; near(t.pos.x, t.pos.z, R, _near); let best = null, bn = 0;
+    for (const z of _near) { if (!z.alive || z.rise > 0.2) continue; const d = Math.hypot(z.pos.x - t.pos.x, z.pos.z - t.pos.z); if (d < 4 || d > R) continue; let n = 0; for (const o of _near) if (o.alive && o.pos.distanceTo(z.pos) < 3) n += o.d.boss || o.elite ? 3 : 1; if (n > bn) { bn = n; best = z; } }
+    t.tgt = best; } t.retarget -= dt;
+  const tgt = t.tgt;
+  if (t.real) {
+    const lead = tgt ? tgt.pos.clone().addScaledVector(tgt.vel, 1.3) : null; const d = lead ? Math.hypot(lead.x - t.pos.x, lead.z - t.pos.z) : 10;
+    const wantYaw = lead ? Math.atan2(lead.x - t.pos.x, lead.z - t.pos.z) : t.yaw + Math.sin(G.t * 0.4) * dt * 0.3;
+    let dy = wantYaw - t.yaw; while (dy > Math.PI) dy -= 6.283; while (dy < -Math.PI) dy += 6.283; t.yaw += clamp(dy, -dt * 1.8, dt * 1.8); t.head.rotation.y = t.yaw;
+    const wantElev = THREE.MathUtils.degToRad(lerp(82, 46, clamp((d - 4) / (R - 4), 0, 1))); t.elev += (wantElev - t.elev) * Math.min(1, dt * 2.5);
+    t.tube.rotation.x = -(t.elev - MORTAR.rest); // + rotation about X tips the muzzle down
+    t.recoil = Math.max(0, (t.recoil || 0) - dt * 3); const rk = t.recoil > 0.7 ? (1 - t.recoil) / 0.3 : t.recoil / 0.7; // fast kick back, slow return
+    t.tubeMesh.position.copy(t.tubeAxis).multiplyScalar(-0.06 * Math.sin(rk * Math.PI / 2) * (t.recoil > 0 ? 1 : 0));
+    t.root.position.y = -0.04 * (t.recoil > 0.6 ? 1 : t.recoil / 0.6); t.root.rotation.x = 0.03 * t.recoil * Math.cos(t.yaw); t.root.rotation.z = -0.03 * t.recoil * Math.sin(t.yaw);
+    if (tgt && Math.abs(dy) < 0.06 && Math.abs(wantElev - t.elev) < 0.05 && t.cd <= 0) {
+      t.cd = 2.6 / (1 + 0.1 * (t.lvl - 1)); t.recoil = 1; t.tubeMesh.updateWorldMatrix(true, false);
+      const from = t.muzzleTube.clone().applyMatrix4(t.tubeMesh.matrixWorld); const dir = from.clone().sub(t.tube.getWorldPosition(V3())).normalize();
+      const flight = 1.1 + d * 0.05; const to = tgt.pos.clone().addScaledVector(tgt.vel, flight * 0.85);
+      lobFrom(from, to, 2.8 + 0.25 * t.lvl, 70 * towerPow(t), flight, 6 + d * 0.35);
+      FX.muzzleFlash(from, dir, 2.2); for (let k = 0; k < 6; k++) FX.emit({ pos: from.clone(), tex: 'smoke', additive: false, color: 0x8a8580, vel: dir.clone().multiplyScalar(rnd(2, 5)).add(V3(rnd(-1, 1), rnd(0, 1), rnd(-1, 1))), life: rnd(1, 1.8), size0: 0.4, size1: 2.2, drag: 2, floor: false });
+      for (let k = 0; k < 8; k++) FX.emit({ pos: t.pos.clone().setY(0.2), tex: 'smoke', additive: false, color: 0xa89a88, vel: V3(rnd(-3, 3), 0.4, rnd(-3, 3)), life: 0.7, size0: 0.3, size1: 1.2, drag: 3, floor: false });
+      sfx('thump', 0.65, 0.8); shake(0.08); }
+    return; }
+  if (tgt) { aimTower(t, tgt, dt, 4); if (t.cd <= 0) { t.cd = 2.4 / (1 + 0.1 * (t.lvl - 1)); const from = t.pos.clone().setY(1.6); const to = tgt.pos.clone().add(tgt.vel.clone().multiplyScalar(0.9));
+    lobFrom(from, to, 2.8 + 0.2 * t.lvl, 70 * towerPow(t)); FX.muzzleFlash(from, V3(0, 1, 0), 1.6); sfx('thump', 0.5); shake(0.05); if (t.tube) t.tube.position.y = 0.6; } }
+  if (t.tube) t.tube.position.y += (0.85 - t.tube.position.y) * Math.min(1, dt * 6);
+}
+function lobFrom(from, to, R, dmg, dur, h) { const m = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), new THREE.MeshStandardMaterial({ color: 0x2a2a2a, metalness: 0.6 })); world.add(m);
+  const tele = teleRing(to.x, to.z, R, 0xffa020); lobs.push({ kind: 'shell', from, to, t: 0, dur: dur || 1.1, m, R, dmg, tele, h: h || 9 }); }
 function spikeModel(T, g) { const m = new THREE.MeshStandardMaterial({ color: 0x8a8f99, metalness: 0.8, roughness: 0.3 }), wood = new THREE.MeshStandardMaterial({ color: 0x6a4a2a });
   const bar = boxMesh(5, 0.12, 0.5, wood); bar.position.y = 0.06; g.add(bar); for (let i = 0; i < 14; i++) { const s = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.55, 6), m); s.position.set(-2.3 + i * 0.35, 0.35, (i % 2 ? 0.12 : -0.12)); s.rotation.z = (i % 2 ? 0.35 : -0.35); s.castShadow = true; g.add(s); } }
 
@@ -1595,7 +1685,7 @@ function update(dt) {
   separate();
   for (const z of zombies) animZombie(z, dt);
   director(dt);
-  updateBullets(dt); updateEnemyShots(dt); updateHazards(dt); updateDrops(dt); updateBarrels(dt); updateDebris(dt); updateWaves(dt); updateMelee(dt); updateSkills(dt); updateLobs(dt); updateTowers(dt); if (isBase()) { updateUnits(dt); updateBaseTowers(dt); updatePlots(); updateDayNight(dt); if (HQ && HQ.hitT > 0) { HQ.hitT -= dt; HQ.g.position.x = HQ.pos.x + Math.sin(G.t * 60) * 0.05; } } updateUpgradePrompt();
+  updateBullets(dt); updateEnemyShots(dt); updateHazards(dt); updateDrops(dt); updateBarrels(dt); updateDebris(dt); updateWaves(dt); updateMelee(dt); updateSkills(dt); updateLobs(dt); updateTowers(dt); updateCollapses(dt); if (isBase()) { updateUnits(dt); updateBaseTowers(dt); updatePlots(); updateDayNight(dt); if (HQ && HQ.hitT > 0) { HQ.hitT -= dt; HQ.g.position.x = HQ.pos.x + Math.sin(G.t * 60) * 0.05; } } updateUpgradePrompt();
   for (let i = tracers.length - 1; i >= 0; i--) { tracers[i].t -= dt; if (tracers[i].t <= 0) { world.remove(tracers[i].m); tracers.splice(i, 1); } }
   for (let i = flashes.length - 1; i >= 0; i--) { const f = flashes[i]; f.t -= dt; f.l.intensity = Math.max(0, f.t / 0.35) * 80; if (f.t <= 0) { world.remove(f.l); flashes.splice(i, 1); } }
   for (const a of ANIMATED) { if (a.k === 'flag') { a.m.rotation.y = Math.sin(G.t * 3 + a.m.id) * 0.3; continue; } if (a.k === 'pulse') a.m.material.emissiveIntensity = 1 + Math.sin(G.t * 2 + a.ph) * 0.4; else if (a.k === 'flicker') a.m.intensity = Math.random() < 0.04 ? 2 : 30; else if (a.k === 'neon') a.m.material.emissiveIntensity = Math.sin(G.t * 1.3 + a.ph) > -0.85 ? 2.4 : 0.2; else if (a.k === 'fire' && a.pos.distanceTo(P.pos) < 26) { if (Math.random() < 0.5) FX.flame(a.pos.clone().add(V3(rnd(-.4, .4), 0, rnd(-.4, .4))), 1.2, 3); if (Math.random() < 0.05) FX.smokePuff(a.pos.clone().setY(a.pos.y + 1.5), 1); } }
@@ -1630,7 +1720,7 @@ function animPlayer(dt) {
 //  RUN FLOW
 // ============================================================
 function clearWorld() { if (G.placing) cancelPlace(); plots.length = 0; units.length = 0; HQ = null; G.lamps = []; curPlot = null; cardsFor = null; G.phase = 'night'; $('nightBtn') && $('nightBtn').classList.add('hide'); $('baseCards') && $('baseCards').classList.add('hide'); $('buildBar') && $('buildBar').classList.add('hide');
-  world.clear(); colliders.length = 0; zombies.length = 0; bullets.length = 0; drops.length = 0; hazards.length = 0; barrels.length = 0; enemyShots.length = 0; mines.length = 0; tracers.length = 0; timers.length = 0; spawnQ.length = 0; ANIMATED.length = 0; lobs.length = 0; towers.length = 0; drones.length = 0; bladeObjs.length = 0; flashes.length = 0; debris.length = 0; waves.length = 0;
+  world.clear(); colliders.length = 0; zombies.length = 0; bullets.length = 0; drops.length = 0; hazards.length = 0; barrels.length = 0; enemyShots.length = 0; mines.length = 0; tracers.length = 0; timers.length = 0; spawnQ.length = 0; ANIMATED.length = 0; lobs.length = 0; towers.length = 0; drones.length = 0; bladeObjs.length = 0; flashes.length = 0; debris.length = 0; waves.length = 0; collapses.length = 0;
   FX.clearFX(); dnLive.forEach(d => { d.el.style.display = 'none'; dnPool.push(d.el); }); dnLive.length = 0; G.bossZ = null; $('bossBarW').style.display = 'none';
 }
 async function startRun(stageIdx) {
@@ -1641,7 +1731,7 @@ async function startRun(stageIdx) {
   const st = STAGES[stageIdx];
   const needed = new Set([SAVE.hero, ...st.pool.map(p => p[0]), ...st.elite, ...st.boss, 'walker_male', 'walker_female', 'pouncer']);
   let done = 0; const all = [...needed].map(id => loadGLB(id).then(() => { done++; $('lbar').style.width = (done / needed.size * 80) + '%'; }));
-  if (isBase()) for (const id of [...SOLDIER_MODELS, 'm_generator']) all.push(loadGLB(id)); all.push(weaponProto('m16'));
+  if (isBase()) for (const id of [...SOLDIER_MODELS, 'm_generator', 'wv_soldier', 'wv_mortar', 'wv_hq', 'wv_goldmine', 'wv_camp', 'wv_barracks']) all.push(loadGLB(id)); all.push(weaponProto('m16'));
   all.push(loadGLB('wv_turret'), loadGLB('p_propane'), loadGLB('m_barricade'), weaponProto(SAVE.gun), weaponProto(SAVE.melee || 'machete'), itemProto('medkit'), itemProto('frag'), itemProto('molotov'));
   await Promise.all(all);
   if (isBase()) { await buildOutpost(); hemi.color.set(0xffffff); } else if (st.id === 'yard') await buildYard(); else if (st.id === 'lab') await buildLab(); else await buildStreet();

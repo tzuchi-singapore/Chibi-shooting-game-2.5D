@@ -304,9 +304,9 @@ function crate(x, z, s = 1.3) { const m = boxMesh(s, s, s, new THREE.MeshStandar
 const barrelGeo = new THREE.CylinderGeometry(0.42, 0.42, 1.1, 16);
 function barrel(x, z) {
   const m = new THREE.Mesh(barrelGeo, [new THREE.MeshStandardMaterial({ map: TEX.barrel, roughness: 0.5, metalness: 0.4 }), new THREE.MeshStandardMaterial({ map: TEX.lid, roughness: 0.5, metalness: 0.5 }), new THREE.MeshStandardMaterial({ color: 0x5a0e0a })]);
-  m.position.set(x, 0.55, z); m.castShadow = true; const grp = new THREE.Group(); grp.add(m); world.add(grp);
-  const b = { pos: V3(x, 0, z), r: 0.45, hp: 30, mesh: grp, alive: true, col: addBox(x, z, 0.8, 0.8, 1.1, false) }; barrels.push(b);
-  swapProp(grp, m, 'wv_barrel', 0.9, x, z); return b;
+  m.position.set(0, 0.55, 0); m.castShadow = true; const grp = new THREE.Group(); grp.position.set(x, 0, z); grp.add(m); world.add(grp);
+  const b = { pos: V3(x, 0, z), r: 0.45, hp: 30, hp0: 30, mesh: grp, alive: true, col: addBox(x, z, 0.8, 0.8, 1.1, false) }; barrels.push(b);
+  swapProp(grp, m, 'wv_barrel', 0.9); return b;
 }
 function wall(x0, z0, x1, z1, h = 2.4, t = 0.35) { // axis-aligned wall segment
   const sx = Math.abs(x1 - x0) || t, sz = Math.abs(z1 - z0) || t, x = (x0 + x1) / 2, z = (z0 + z1) / 2;
@@ -320,6 +320,47 @@ function decal(mat, x, z, s, rot = Math.random() * 6) { const m = new THREE.Mesh
 const ANIMATED = []; // things that flicker etc.
 // Optional Tripo models (assets/models/wv_*.glb): when present they replace the procedural stand-ins
 const OPT = {}; function optProp(id) { return OPT[id] || (OPT[id] = fetch(`assets/models/${id}.glb`, { method: 'HEAD' }).then(r => r.ok).catch(() => false)); }
+// ---------- flying debris (barrel shards, planks, brass casings, metal scrap) ----------
+const debris = [];
+const DEB = { shard: new THREE.BoxGeometry(0.26, 0.05, 0.34), plank: new THREE.BoxGeometry(0.75, 0.06, 0.15), casing: new THREE.CylinderGeometry(0.028, 0.028, 0.1, 6), scrap: new THREE.BoxGeometry(0.2, 0.12, 0.16), lid: new THREE.CylinderGeometry(0.4, 0.4, 0.05, 14) };
+const DMAT = { red: new THREE.MeshStandardMaterial({ color: 0xb8231a, roughness: 0.5, metalness: 0.5 }), olive: new THREE.MeshStandardMaterial({ color: 0x5b6b34, roughness: 0.9 }), brass: new THREE.MeshStandardMaterial({ color: 0xe0b04a, metalness: 0.9, roughness: 0.25 }), metal: new THREE.MeshStandardMaterial({ color: 0x4f5a3a, metalness: 0.7, roughness: 0.4 }), grey: new THREE.MeshStandardMaterial({ color: 0x6b6f78, metalness: 0.8, roughness: 0.35 }) };
+function spawnDebris(kind, mat, pos, n, o = {}) {
+  for (let i = 0; i < n; i++) { if (debris.length > 140) { const old = debris.shift(); world.remove(old.m); }
+    const m = new THREE.Mesh(DEB[kind], DMAT[mat]); m.castShadow = kind !== 'casing'; m.position.copy(pos).add(V3(rnd(-.3, .3), rnd(0, .4), rnd(-.3, .3))); m.rotation.set(rnd(0, 6), rnd(0, 6), rnd(0, 6)); if (o.scale) m.scale.setScalar(o.scale); world.add(m);
+    const a = Math.random() * 6.28, sp = rnd(0.4, 1) * (o.speed ?? 7); const v = o.dir ? o.dir.clone().multiplyScalar(sp).add(V3(rnd(-1, 1), 0, rnd(-1, 1))) : V3(Math.cos(a) * sp, 0, Math.sin(a) * sp); v.y = rnd(0.5, 1) * (o.up ?? 6);
+    debris.push({ m, v, s: V3(rnd(-15, 15), rnd(-15, 15), rnd(-15, 15)), t: 0, life: o.life ?? 2.4, smoke: o.smoke && Math.random() < 0.5 }); }
+}
+function updateDebris(dt) {
+  for (let i = debris.length - 1; i >= 0; i--) { const d = debris[i]; d.t += dt; d.v.y -= 22 * dt; d.m.position.addScaledVector(d.v, dt);
+    if (d.m.position.y < 0.04) { d.m.position.y = 0.04; if (Math.abs(d.v.y) > 1.5 && d.m.geometry === DEB.casing) sfx('dry', 0.05, 2.5); d.v.y = -d.v.y * 0.35; d.v.x *= 0.55; d.v.z *= 0.55; d.s.multiplyScalar(0.55); }
+    d.m.rotation.x += d.s.x * dt; d.m.rotation.y += d.s.y * dt; d.m.rotation.z += d.s.z * dt;
+    if (d.smoke && d.t < 0.8 && Math.random() < 0.5) FX.emit({ pos: d.m.position.clone(), tex: 'smoke', additive: false, color: 0x3a3634, vel: V3(0, 0.5, 0), life: 0.6, size0: 0.15, size1: 0.6, floor: false });
+    if (d.t > d.life - 0.4) d.m.scale.setScalar(Math.max(0.01, (d.life - d.t) / 0.4) * (d.m.userData.s0 || 1));
+    if (d.t >= d.life) { world.remove(d.m); debris.splice(i, 1); } }
+}
+// ---------- rigged Tripo props: find moving parts by bone / mesh name ----------
+const _q = new THREE.Quaternion();
+function rigParts(root) {
+  const bones = [], all = []; root.traverse(o => { if (o.isBone) bones.push(o); if (o.isBone || o.isMesh) all.push(o); });
+  const rotors = all.filter(o => /rotor|prop|fan|blade|spin/i.test(o.name));
+  const head = bones.find(o => /head|turret|gun|top|upper|yaw|swivel|pivot|neck/i.test(o.name)) || null;
+  const barrel = all.find(o => /barrel|muzzle|cannon/i.test(o.name)) || null;
+  root.updateMatrixWorld(true);
+  const upAxis = o => V3(0, 1, 0).applyQuaternion(o.getWorldQuaternion(_q).invert()).normalize();
+  rotors.forEach(r => { r.userData.axis = upAxis(r); });
+  if (head) { head.userData.axis = upAxis(head); head.userData.rest = head.quaternion.clone(); }
+  if (barrel) { barrel.userData.rest = barrel.position.clone(); }
+  return { bones, rotors, head, barrel };
+}
+async function makeRigProp(id, size, rotY = 0) { // like makeProp but keeps skinning intact
+  const g = await loadGLB(id); if (!g) return null;
+  const inner = SkeletonUtils.clone(g.scene); inner.rotation.y = rotY; const wrap = new THREE.Group(); wrap.add(inner); wrap.updateMatrixWorld(true);
+  let b = new THREE.Box3().setFromObject(wrap); const sz = b.getSize(V3()); inner.scale.setScalar(size / Math.max(sz.x, sz.z)); wrap.updateMatrixWorld(true);
+  b = new THREE.Box3().setFromObject(wrap); const c = b.getCenter(V3()); inner.position.set(-c.x, -b.min.y, -c.z);
+  inner.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+  wrap.updateMatrixWorld(true); b = new THREE.Box3().setFromObject(wrap); return { obj: wrap, inner, sy: b.max.y - b.min.y, parts: rigParts(wrap) };
+}
+const MODEL_FWD = { wv_drone: Math.PI, wv_turret: Math.PI }; // yaw that makes the model face +Z (tuned per model)
 async function swapProp(grp, stand, id, size, x = 0, z = 0) { if (!(await optProp(id))) return; const p = await makeProp(id, size, rnd(0, 6.28)); if (!p) return; p.obj.traverse(o => { if (o.isMesh) o.castShadow = true; }); grp.remove(stand); grp.add(p.obj); p.obj.position.set(x, 0, z); }
 
 async function buildYard() {
@@ -735,10 +776,19 @@ function explode(x, z, R, dmg, o = {}) {
 const flashes = [];
 function flashLight(x, z, R) { const l = new THREE.PointLight(0xff9a40, 80, R * 4, 1.5); l.position.set(x, 2, z); world.add(l); flashes.push({ l, t: 0.35 }); }
 function hitBarrel(b, dmg) {
-  if (!b.alive) return; b.hp -= dmg; FX.sparks(b.pos.clone().setY(0.8), null, 3);
+  if (!b.alive) return; b.hp -= dmg; FX.sparks(b.pos.clone().setY(0.8), null, 3); b.wob = 1; b.hp0 = b.hp0 || 30; sfx('hit', 0.2, 1.8);
+  if (b.hp > 0 && b.hp < b.hp0 * 0.6) b.leak = true;
   if (b.hp <= 0) { b.alive = false; world.remove(b.mesh); const i = colliders.indexOf(b.col); if (i >= 0) colliders.splice(i, 1);
+    const bp = b.pos.clone().setY(0.6); spawnDebris('shard', 'red', bp, 9, { speed: 9, up: 9, smoke: true }); spawnDebris('lid', b.big ? 'grey' : 'red', bp.clone().setY(1.1), 1, { speed: 2, up: 16, life: 3 });
     const R = b.big ? 5.5 : 4.2; const M = heroMul(); explode(b.pos.x, b.pos.z, R, (90 + G.wave * 12) * (1 + G.stage * 0.8) * M.dmg, { barrel: true });
     hazard('fire', b.pos.x, b.pos.z, 2.2, 4, 18 * (1 + G.stage * 0.8)); }
+}
+function updateBarrels(dt) {
+  for (const b of barrels) { if (!b.alive) continue; const m = b.mesh;
+    if (b.wob > 0) { b.wob = Math.max(0, b.wob - dt * 3); m.rotation.z = Math.sin(G.t * 38) * 0.09 * b.wob; m.rotation.x = Math.cos(G.t * 31) * 0.06 * b.wob; const s = 1 + b.wob * 0.08; m.scale.set(s, 1 - b.wob * 0.05, s); }
+    if (b.leak && Math.random() < dt * 14) { const top = b.pos.clone().setY(1.15); if (Math.random() < 0.6) FX.emit({ pos: top, tex: 'smoke', additive: false, color: 0x3a3634, vel: V3(rnd(-.2, .2), rnd(1, 1.8), rnd(-.2, .2)), life: 1.2, size0: 0.2, size1: 0.9, floor: false }); else FX.flame(top, 0.35, 1.5); }
+    if (b.leak) { b.fuse = (b.fuse || 0) + dt; if (b.fuse > 6) hitBarrel(b, 99); } // a leaking barrel cooks off on its own
+  }
 }
 function hazard(kind, x, z, r, life, dps, enemy) {
   const m = new THREE.Mesh(flatGeo, kind === 'fire' ? MAT.fire : MAT.goo); m.position.set(x, 0.04, z); m.scale.setScalar(r * 2.2); world.add(m);
@@ -811,11 +861,20 @@ async function dropItem(kind, x, z) {
 async function dropCrate() { // weapon supply crate
   let x, z; for (let k = 0; k < 30; k++) { const a = Math.random() * 6.28, r = rnd(4, 9); x = clamp(P.pos.x + Math.cos(a) * r, -MAP.w / 2 + 3, MAP.w / 2 - 3); z = clamp(P.pos.z + Math.sin(a) * r, -MAP.h / 2 + 3, MAP.h / 2 - 3); const [i, j] = cellOf(x, z); if (!FF.block[j * FF.nx + i] && FF.dist[j * FF.nx + i] < 40) break; }
   const opts = GUN_ORDER.filter(id => id !== P.gunId && GUNS[id].cost <= 1500 + G.stage * 2500 + G.wave * 300); const id = pick(opts.length ? opts : GUN_ORDER);
-  const g = new THREE.Group(); g.position.set(x, 0, z); world.add(g);
-  const box = boxMesh(1.1, 0.7, 0.8, new THREE.MeshStandardMaterial({ color: 0x3e5a2a, roughness: 0.7 })); box.position.y = 0.35; g.add(box); swapProp(g, box, 'wv_crate', 1.2);
-  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 6, 18, 1, true), new THREE.MeshBasicMaterial({ color: 0xffc83d, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); beam.position.y = 3; g.add(beam);
-  const d = { kind: 'gun', gun: id, pos: V3(x, 0, z), m: g, t: 0, item: true, life: 25 }; drops.push(d);
-  const p = await weaponProto(id); if (p) { const w = cloneWeapon(p); w.scale.multiplyScalar(1.6); w.position.y = 1.2; g.add(w); d.spin = w; }
+  const g = new THREE.Group(); g.position.set(x, 14, z); world.add(g);
+  const body = new THREE.Group(); g.add(body);
+  const box = boxMesh(1.1, 0.7, 0.8, new THREE.MeshStandardMaterial({ color: 0x3e5a2a, roughness: 0.7 })); box.position.y = 0.35; body.add(box); swapProp(body, box, 'wv_crate', 1.2);
+  // parachute: striped canopy + cords
+  const chute = new THREE.Group(); chute.position.y = 3.2; body.add(chute);
+  const cTex = ctex(128, 64, (c, w, h) => { for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? '#f2f2ee' : '#e8502e'; c.fillRect(i * w / 8, 0, w / 8 + 1, h); } });
+  const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.5, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2.4), new THREE.MeshStandardMaterial({ map: cTex, side: THREE.DoubleSide, roughness: 0.8 })); canopy.scale.y = 0.6; canopy.castShadow = true; chute.add(canopy);
+  const cords = []; for (const [cx, cz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) cords.push(V3(cx * 0.95, 0.15, cz * 0.95), V3(cx * 0.45, -2.5, cz * 0.35));
+  chute.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(cords), new THREE.LineBasicMaterial({ color: 0x222222 })));
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 6, 18, 1, true), new THREE.MeshBasicMaterial({ color: 0xffc83d, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); beam.position.y = 3; beam.visible = false; g.add(beam);
+  const tele = teleRing(x, z, 1.4, 0xffc83d);
+  const d = { kind: 'gun', gun: id, pos: V3(x, 0, z), m: g, body, chute, beam, tele, t: 0, item: true, life: 32, falling: true, vy: -3.6 }; drops.push(d);
+  sfx('chopper', 0.25);
+  const p = await weaponProto(id); if (p) { const w = cloneWeapon(p); w.scale.multiplyScalar(1.6); w.position.y = 1.2; w.visible = false; g.add(w); d.spin = w; }
   toast(`📦 Weapon drop: ${GUNS[id].name}`);
 }
 function updateDrops(dt) {
@@ -827,9 +886,18 @@ function updateDrops(dt) {
       d.m.position.x = d.pos.x; d.m.position.z = d.pos.z;
       if (dist < 0.6) { world.remove(d.m); drops.splice(i, 1); if (d.kind === 'gem') addXP(d.v); else { P.coins += d.v; sfx('pickup', 0.15, 1.6); } }
       else if (d.t > 40 && !d.pull) { world.remove(d.m); drops.splice(i, 1); } continue; }
-    if (d.spin) { d.spin.rotation.y += dt * 2; }
-    if (d.life && d.t > d.life) { world.remove(d.m); drops.splice(i, 1); continue; }
-    if (dist < 1.2) { world.remove(d.m); drops.splice(i, 1);
+    if (d.falling) { // parachute descent with sway + red smoke flare on the landing spot
+      d.m.position.y += d.vy * dt; d.body.rotation.z = Math.sin(d.t * 2.2) * 0.18; d.body.rotation.x = Math.cos(d.t * 1.7) * 0.12; d.chute.rotation.y += dt * 0.6;
+      if (Math.random() < dt * 20) FX.emit({ pos: V3(d.pos.x + rnd(-.2, .2), 0.15, d.pos.z + rnd(-.2, .2)), tex: 'smoke', additive: false, color: 0xd83a2a, vel: V3(rnd(-.4, .4), rnd(1.2, 2.2), rnd(-.4, .4)), life: 1.6, size0: 0.3, size1: 1.4, floor: false });
+      if (d.m.position.y <= 0) { d.m.position.y = 0; d.falling = false; d.landT = 0; d.body.rotation.set(0, 0, 0); world.remove(d.tele); sfx('door', 0.35); shake(0.15);
+        for (let k = 0; k < 8; k++) { const a = k / 8 * 6.28; FX.emit({ pos: V3(d.pos.x + Math.cos(a) * 0.5, 0.15, d.pos.z + Math.sin(a) * 0.5), tex: 'smoke', additive: false, color: 0xb0a898, vel: V3(Math.cos(a) * 2.5, 0.4, Math.sin(a) * 2.5), life: 0.9, size0: 0.4, size1: 1.3, drag: 3, floor: false }); }
+        d.beam.visible = true; if (d.spin) d.spin.visible = true; }
+      continue; }
+    if (d.landT !== undefined && d.landT < 1) { d.landT += dt * 2.2; const k = d.landT; d.body.scale.set(1 + Math.sin(k * Math.PI) * 0.18, 1 - Math.sin(k * Math.PI) * 0.22, 1 + Math.sin(k * Math.PI) * 0.18);
+      d.chute.position.y = 3.2 - k * 3; d.chute.scale.set(1 + k * 0.4, Math.max(0.05, 1 - k), 1 + k * 0.4); d.chute.position.x = k * 1.2; if (k >= 1) { d.body.remove(d.chute); d.body.scale.set(1, 1, 1); } }
+    if (d.spin) { d.spin.rotation.y += dt * 2; d.spin.position.y = 1.2 + Math.sin(d.t * 3) * 0.1; }
+    if (d.life && d.t > d.life) { world.remove(d.m); if (d.tele) world.remove(d.tele); drops.splice(i, 1); continue; }
+    if (dist < 1.2) { world.remove(d.m); drops.splice(i, 1); if (d.kind === 'gun') { spawnDebris('plank', 'olive', d.pos.clone().setY(0.5), 7, { speed: 5, up: 6 }); FX.emit({ pos: d.pos.clone().setY(0.8), tex: 'glow', life: 0.3, size0: 0.5, size1: 3, color: 0xffc83d }); }
       if (d.kind === 'medkit') { const h = P.hpMax * 0.35; P.hp = Math.min(P.hpMax, P.hp + h); dmgNum(P.pos, h, 'heal'); sfx('heal', 0.6); }
       else if (d.kind === 'magnet') { G.magnetAll = 1.5; sfx('ding', 0.6); toast('🧲 Collected everything!'); }
       else if (d.kind === 'gun') { equipGun(d.gun); sfx('pickup_gun', 0.7); banner(GUNS[d.gun].name, 'NEW WEAPON!', '#ffc83d'); } }
@@ -864,10 +932,14 @@ function renderSkillRow() { $('skillsRow').innerHTML = Object.entries(P.skills).
 const drones = []; const bladeObjs = [];
 function rebuildDrones() {
   drones.forEach(d => world.remove(d.m)); drones.length = 0; const n = P.skills.drone || 0;
-  for (let i = 0; i < n; i++) { const g = new THREE.Group(); const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.15, 0.5), new THREE.MeshStandardMaterial({ color: 0x2a2f38, metalness: 0.7, roughness: 0.3 })); g.add(body);
-    for (const [x, z] of [[-.35, -.35], [.35, -.35], [-.35, .35], [.35, .35]]) { const r = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.02, 12), new THREE.MeshBasicMaterial({ color: 0x9adfff, transparent: true, opacity: 0.5 })); r.position.set(x, 0.1, z); g.add(r); }
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.07), new THREE.MeshBasicMaterial({ color: 0xff3030 })); eye.position.set(0, -0.05, 0.25); g.add(eye); g.castShadow = true; world.add(g);
-    optProp('wv_drone').then(ok => { if (!ok) return; makeProp('wv_drone', 0.95, Math.PI).then(p => { if (!p) return; g.children.slice().forEach(c => g.remove(c)); p.obj.position.y = -0.2; g.add(p.obj); }); }); drones.push({ m: g, a: i / n * 6.28, cd: rnd(0, 0.5) }); }
+  for (let i = 0; i < n; i++) { const g = new THREE.Group(); const body = new THREE.Group(); g.add(body); const kick = new THREE.Group(); body.add(kick);
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.15, 0.5), new THREE.MeshStandardMaterial({ color: 0x2a2f38, metalness: 0.7, roughness: 0.3 })); kick.add(hull);
+    const blurM = new THREE.MeshBasicMaterial({ color: 0xcfeaff, transparent: true, opacity: 0.35, depthWrite: false });
+    const rotors = []; for (const [x, z] of [[-.35, -.35], [.35, -.35], [-.35, .35], [.35, .35]]) { const r = new THREE.Group(); r.position.set(x, 0.1, z); const bl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.01, 0.05), blurM); r.add(bl, new THREE.Mesh(new THREE.CircleGeometry(0.2, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xcfeaff, transparent: true, opacity: 0.15, depthWrite: false }))); kick.add(r); rotors.push({ o: r, axis: V3(0, 1, 0) }); }
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.07), new THREE.MeshBasicMaterial({ color: 0xff3030 })); eye.position.set(0, -0.05, 0.25); kick.add(eye); world.add(g);
+    const d = { m: g, body, kick, rotors, a: i / n * 6.28, cd: rnd(0, 0.5), yaw: 0, prev: null, recoil: 0, muzzle: V3(0, -0.1, 0.35) }; drones.push(d);
+    optProp('wv_drone').then(ok => { if (!ok) return; makeRigProp('wv_drone', 0.95, MODEL_FWD.wv_drone).then(p => { if (!p) return; kick.clear(); p.obj.position.y = -0.25; kick.add(p.obj);
+      d.rotors = p.parts.rotors.map(o => ({ o, axis: o.userData.axis })); d.glb = p; const bb = new THREE.Box3().setFromObject(p.obj); d.muzzle = V3(0, (bb.min.y + bb.max.y) * 0.35, bb.max.z); }); }); }
 }
 function rebuildBlades() {
   bladeObjs.forEach(b => world.remove(b)); bladeObjs.length = 0; const n = (P.skills.blades || 0) + 1;
@@ -877,9 +949,20 @@ function rebuildBlades() {
 function updateSkills(dt) {
   const M = heroMul(); const base = GUNS.pistol.dmg * M.dmg;
   // drones
-  drones.forEach((d, i) => { d.a += dt * 1.6; d.m.position.set(P.pos.x + Math.cos(d.a) * 1.8, 2.3 + Math.sin(G.t * 3 + i) * 0.15, P.pos.z + Math.sin(d.a) * 1.8);
-    d.cd -= dt; if (d.cd <= 0) { near(d.m.position.x, d.m.position.z, 11, _near); let best = null, bd = 11; for (const z of _near) { if (!z.alive) continue; const dd = z.pos.distanceTo(d.m.position.clone().setY(0)); if (dd < bd) { bd = dd; best = z; } }
-      if (best) { d.cd = 0.45; const from = d.m.position.clone(); const ang = Math.atan2(best.pos.x - from.x, best.pos.z - from.z); fireBullet(from.setY(1.2), ang, { dmg: 10 + 4 * P.skills.drone, range: 12, spread: 0 }, { dmg: M.dmg, crit: M.crit }, false); sfx('smg', 0.12, 1.5); d.m.lookAt(best.pos.x, 2, best.pos.z); } } });
+  drones.forEach((d, i) => { d.a += dt * 1.6; const nx = P.pos.x + Math.cos(d.a) * 1.8, nz = P.pos.z + Math.sin(d.a) * 1.8;
+    const vx = d.prev ? (nx - d.prev.x) / Math.max(dt, 1e-3) : 0, vz = d.prev ? (nz - d.prev.z) / Math.max(dt, 1e-3) : 0; d.prev = { x: nx, z: nz };
+    d.m.position.set(nx, 2.3 + Math.sin(G.t * 3 + i) * 0.15, nz);
+    near(nx, nz, 11, _near); let best = null, bd = 11; for (const z of _near) { if (!z.alive) continue; const dd = Math.hypot(z.pos.x - nx, z.pos.z - nz); if (dd < bd) { bd = dd; best = z; } }
+    const want = best ? Math.atan2(best.pos.x - nx, best.pos.z - nz) : Math.atan2(vx, vz); d.yaw = lerpAngle(d.yaw, want, Math.min(1, dt * 8)); d.body.rotation.y = d.yaw;
+    // bank into the movement: pitch forward along velocity, roll sideways (in the drone's own frame)
+    const fwd = vx * Math.sin(d.yaw) + vz * Math.cos(d.yaw), side = vx * Math.cos(d.yaw) - vz * Math.sin(d.yaw);
+    d.kick.rotation.x = lerp(d.kick.rotation.x, clamp(fwd * 0.08, -0.35, 0.35) - d.recoil * 0.25, Math.min(1, dt * 6)); d.kick.rotation.z = lerp(d.kick.rotation.z, clamp(-side * 0.08, -0.35, 0.35), Math.min(1, dt * 6));
+    d.recoil = Math.max(0, d.recoil - dt * 6); d.kick.position.z = -d.recoil * 0.12;
+    for (const r of d.rotors) r.o.rotateOnAxis(r.axis, dt * 40);
+    d.cd -= dt; if (d.cd <= 0 && best && Math.abs(lerpAngle(d.yaw, want, 1) - d.yaw) < 0.3) { d.cd = 0.45; d.recoil = 1;
+      const from = d.muzzle.clone().applyMatrix4(d.kick.matrixWorld); const ang = Math.atan2(best.pos.x - from.x, best.pos.z - from.z);
+      fireBullet(from, ang, { dmg: 10 + 4 * P.skills.drone, range: 12, spread: 0 }, { dmg: M.dmg, crit: M.crit }, false); FX.muzzleFlash(from, V3(Math.sin(ang), 0, Math.cos(ang)), 0.6); sfx('smg', 0.12, 1.5);
+      if (Math.random() < 0.5) spawnDebris('casing', 'brass', from, 1, { speed: 2, up: 2, life: 1.2, scale: 0.8 }); } });
   // blades
   if (bladeObjs.length) { const n = bladeObjs.length, R = 2.1, sp = 3 + P.skills.blades * 0.6; bladeObjs.forEach((b, i) => { const a = G.t * sp + i / n * 6.28; b.position.set(P.pos.x + Math.cos(a) * R, 0.8, P.pos.z + Math.sin(a) * R); b.rotation.y += dt * 25;
     near(b.position.x, b.position.z, 1.5, _near); for (const z of _near) { if (!z.alive) continue; if (Math.hypot(z.pos.x - b.position.x, z.pos.z - b.position.z) < z.d.r + 0.45) { z.bladeCd = (z.bladeCd || 0) - dt; if (z.bladeCd <= 0) { z.bladeCd = 0.3; damageZombie(z, (14 + 7 * P.skills.blades) * M.dmg, false, V3(z.pos.x - P.pos.x, 0, z.pos.z - P.pos.z).normalize(), 1.5); FX.sparks(b.position.clone(), null, 2); } } } }); }
@@ -920,17 +1003,46 @@ function useUlt() {
 }
 const turrets = [];
 async function spawnTurret() {
-  const g = new THREE.Group(); g.position.copy(P.pos).add(V3(Math.sin(P.yaw) * 1.5, 0, Math.cos(P.yaw) * 1.5)); world.add(g);
+  const g = new THREE.Group(); g.position.copy(P.pos).add(V3(Math.sin(P.yaw) * 1.5, 0, Math.cos(P.yaw) * 1.5)); pushOut(g.position, 0.6); world.add(g);
+  const T = { g, head: null, t: 14, life: 14, cd: 0, yaw: P.yaw, drop: 0, recoil: 0, shots: 0, muzzle: V3(0, 0, -1.05) };
+  const tele = teleRing(g.position.x, g.position.z, 1.1, 0xffc83d); T.tele = tele; g.position.y = 7;
   const legM = new THREE.MeshStandardMaterial({ color: 0x333, metalness: 0.7 }); for (let i = 0; i < 3; i++) { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.1), legM); l.position.set(Math.cos(i * 2.1) * 0.3, 0.5, Math.sin(i * 2.1) * 0.3); l.rotation.set(Math.sin(i * 2.1) * 0.4, 0, -Math.cos(i * 2.1) * 0.4); g.add(l); }
   const head = new THREE.Group(); head.position.y = 1.05; g.add(head);
-  if (await optProp('wv_turret')) { const tp = await makeProp('wv_turret', 1.3, Math.PI); if (tp) { g.children.slice().forEach(c => { if (c !== head) g.remove(c); }); head.position.y = 0; head.add(tp.obj); } }
-  else { const p = await weaponProto('m60'); if (p) { const w = cloneWeapon(p); w.scale.multiplyScalar(1.5); head.add(w); } }
-  turrets.push({ g, head, t: 14, cd: 0 }); FX.smokePuff(g.position.clone(), 1);
+  const gun = new THREE.Group(); head.add(gun); T.head = head; T.gun = gun;
+  if (await optProp('wv_turret')) { const tp = await makeRigProp('wv_turret', 1.5, MODEL_FWD.wv_turret); if (tp) { g.children.slice().forEach(c => { if (c !== head) g.remove(c); });
+    T.glb = tp; T.parts = tp.parts; const bb = new THREE.Box3().setFromObject(tp.obj);
+    if (tp.parts.head) { g.add(tp.obj); head.position.y = 0; T.boneHead = tp.parts.head; } // rigged: yaw the head bone, legs stay planted
+    else { head.position.y = 0; gun.add(tp.obj); } // no head bone: the whole model turns
+    T.muzzle = V3(0, bb.max.y * 0.62, bb.max.z + 0.05); T.muzzleY = bb.max.y * 0.62; } }
+  else { const p = await weaponProto('m60'); if (p) { const w = cloneWeapon(p); w.scale.multiplyScalar(1.5); gun.add(w); T.muzzle = p.userData.muzzle.clone().multiplyScalar(1.5); } gun.rotation.y = Math.PI; }
+  turrets.push(T); sfx('swing', 0.5, 0.6);
 }
-function updateTurrets(dt) { const M = heroMul(); for (let i = turrets.length - 1; i >= 0; i--) { const t = turrets[i]; t.t -= dt; t.cd -= dt; const pos = t.g.position;
+const _tq = new THREE.Quaternion();
+function updateTurrets(dt) { const M = heroMul(); for (let i = turrets.length - 1; i >= 0; i--) { const t = turrets[i]; const pos = t.g.position;
+  // 1) drop in from above, thud, bounce
+  if (t.drop < 1) { t.drop += dt * 2.6; pos.y = Math.max(0, 7 * (1 - t.drop * t.drop)); if (t.drop >= 1) { pos.y = 0; t.land = 0; world.remove(t.tele); shake(0.35); sfx('door', 0.5);
+      for (let k = 0; k < 10; k++) { const a = k / 10 * 6.28; FX.emit({ pos: V3(pos.x + Math.cos(a) * 0.5, 0.15, pos.z + Math.sin(a) * 0.5), tex: 'smoke', additive: false, color: 0xb0a898, vel: V3(Math.cos(a) * 3, 0.5, Math.sin(a) * 3), life: 0.8, size0: 0.4, size1: 1.4, drag: 3, floor: false }); } } continue; }
+  if (t.land < 1) { t.land += dt * 3; const k = Math.sin(Math.min(1, t.land) * Math.PI); t.g.scale.set(1 + k * 0.12, 1 - k * 0.15, 1 + k * 0.12); if (t.land < 1) continue; t.g.scale.set(1, 1, 1); }
+  t.t -= dt; t.cd -= dt;
+  // 2) track the nearest zombie with a limited turn speed
   near(pos.x, pos.z, 16, _near); let best = null, bd = 16; for (const z of _near) { if (!z.alive) continue; const d = z.pos.distanceTo(pos); if (d < bd) { bd = d; best = z; } }
-  if (best) { const a = Math.atan2(best.pos.x - pos.x, best.pos.z - pos.z); t.head.rotation.y = a + Math.PI; if (t.cd <= 0) { t.cd = 0.07; const from = pos.clone().setY(1.15).add(V3(Math.sin(a) * 0.8, 0, Math.cos(a) * 0.8)); fireBullet(from, a + rnd(-0.06, 0.06), { dmg: 26 * (1 + G.stage * 0.8), range: 16, pierce: 1 }, M, false); FX.muzzleFlash(from, V3(Math.sin(a), 0, Math.cos(a)), 1.2); sfx('ak', 0.2); } }
-  if (t.t <= 0) { boomFX(pos.clone(), 1.5); world.remove(t.g); turrets.splice(i, 1); } } }
+  const want = best ? Math.atan2(best.pos.x - pos.x, best.pos.z - pos.z) : t.yaw + dt * 0.8; // idle: slow scan
+  let dyaw = want - t.yaw; while (dyaw > Math.PI) dyaw -= 6.283; while (dyaw < -Math.PI) dyaw += 6.283; t.yaw += clamp(dyaw, -dt * 7, dt * 7);
+  if (t.boneHead) { const b = t.boneHead; b.quaternion.copy(b.userData.rest).multiply(_tq.setFromAxisAngle(b.userData.axis, t.yaw)); }
+  else t.head.rotation.y = t.yaw;
+  // 3) recoil + barrel kick
+  t.recoil = Math.max(0, t.recoil - dt * 14); t.gun.position.z = -t.recoil * 0.1;
+  if (t.parts && t.parts.barrel && t.parts.barrel.userData.rest) t.parts.barrel.position.copy(t.parts.barrel.userData.rest);
+  const aligned = Math.abs(dyaw) < 0.25;
+  if (best && aligned && t.cd <= 0) { t.cd = 0.075; t.recoil = 1; t.shots++;
+    const a = t.yaw; const from = pos.clone().add(V3(Math.sin(a) * Math.abs(t.muzzle.z), t.muzzleY ?? 1.15, Math.cos(a) * Math.abs(t.muzzle.z)));
+    fireBullet(from, a + rnd(-0.05, 0.05), { dmg: 26 * (1 + G.stage * 0.8), range: 16, pierce: 1 }, M, false); FX.muzzleFlash(from, V3(Math.sin(a), 0, Math.cos(a)), 1.3); sfx('ak', 0.2);
+    if (t.shots % 2 === 0) spawnDebris('casing', 'brass', pos.clone().setY((t.muzzleY ?? 1.15) - 0.05), 1, { dir: V3(Math.cos(a), 0, -Math.sin(a)), speed: 3, up: 3, life: 1.4 }); }
+  // 4) overheating in the last 3 seconds: smoke, sparks, warning blink
+  if (t.t < 3) { if (Math.random() < dt * 18) FX.emit({ pos: pos.clone().setY(1.3), tex: 'smoke', additive: false, color: 0x2e2b2a, vel: V3(rnd(-.3, .3), 1.6, rnd(-.3, .3)), life: 1.1, size0: 0.25, size1: 1.1, floor: false });
+    if (Math.random() < dt * 4) FX.sparks(pos.clone().setY(1.0), null, 3); t.g.position.x += Math.sin(G.t * 60) * 0.004 * (3 - t.t); }
+  // 5) self-destruct
+  if (t.t <= 0) { const bp = pos.clone().setY(0.6); explode(pos.x, pos.z, 3.5, 120 * M.dmg * (1 + G.stage), {}); spawnDebris('scrap', 'metal', bp, 10, { speed: 8, up: 10, smoke: true }); spawnDebris('casing', 'brass', bp, 6, { speed: 5, up: 6 }); world.remove(t.g); turrets.splice(i, 1); } } }
 
 // ============================================================
 //  HUD helpers
@@ -1003,7 +1115,7 @@ function update(dt) {
   separate();
   for (const z of zombies) animZombie(z, dt);
   director(dt);
-  updateBullets(dt); updateEnemyShots(dt); updateHazards(dt); updateDrops(dt); updateSkills(dt); updateLobs(dt); updateTurrets(dt);
+  updateBullets(dt); updateEnemyShots(dt); updateHazards(dt); updateDrops(dt); updateBarrels(dt); updateDebris(dt); updateSkills(dt); updateLobs(dt); updateTurrets(dt);
   for (let i = tracers.length - 1; i >= 0; i--) { tracers[i].t -= dt; if (tracers[i].t <= 0) { world.remove(tracers[i].m); tracers.splice(i, 1); } }
   for (let i = flashes.length - 1; i >= 0; i--) { const f = flashes[i]; f.t -= dt; f.l.intensity = Math.max(0, f.t / 0.35) * 80; if (f.t <= 0) { world.remove(f.l); flashes.splice(i, 1); } }
   for (const a of ANIMATED) { if (a.k === 'pulse') a.m.material.emissiveIntensity = 1 + Math.sin(G.t * 2 + a.ph) * 0.4; else if (a.k === 'flicker') a.m.intensity = Math.random() < 0.04 ? 2 : 30; else if (a.k === 'neon') a.m.material.emissiveIntensity = Math.sin(G.t * 1.3 + a.ph) > -0.85 ? 2.4 : 0.2; else if (a.k === 'fire' && a.pos.distanceTo(P.pos) < 26) { if (Math.random() < 0.5) FX.flame(a.pos.clone().add(V3(rnd(-.4, .4), 0, rnd(-.4, .4))), 1.2, 3); if (Math.random() < 0.05) FX.smokePuff(a.pos.clone().setY(a.pos.y + 1.5), 1); } }
@@ -1038,7 +1150,7 @@ function animPlayer(dt) {
 //  RUN FLOW
 // ============================================================
 function clearWorld() {
-  world.clear(); colliders.length = 0; zombies.length = 0; bullets.length = 0; drops.length = 0; hazards.length = 0; barrels.length = 0; enemyShots.length = 0; mines.length = 0; tracers.length = 0; timers.length = 0; spawnQ.length = 0; ANIMATED.length = 0; lobs.length = 0; turrets.length = 0; drones.length = 0; bladeObjs.length = 0; flashes.length = 0;
+  world.clear(); colliders.length = 0; zombies.length = 0; bullets.length = 0; drops.length = 0; hazards.length = 0; barrels.length = 0; enemyShots.length = 0; mines.length = 0; tracers.length = 0; timers.length = 0; spawnQ.length = 0; ANIMATED.length = 0; lobs.length = 0; turrets.length = 0; drones.length = 0; bladeObjs.length = 0; flashes.length = 0; debris.length = 0;
   FX.clearFX(); dnLive.forEach(d => { d.el.style.display = 'none'; dnPool.push(d.el); }); dnLive.length = 0; G.bossZ = null; $('bossBarW').style.display = 'none';
 }
 async function startRun(stageIdx) {
@@ -1143,5 +1255,5 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => { initAudio(); 
   let n = 0; await Promise.all(pre.map(id => loadGLB(id).then(() => { n++; $('lbar').style.width = (n / pre.length * 100) + '%'; })));
   showLoading(false); toMenu(); tick();
   // debug hook for automated tests
-  window.__waves = { G, get P() { return P; }, zombies, startRun, SAVE, applySkill, camera, renderer, scene, update, banner };
+  window.__waves = { G, get P() { return P; }, zombies, startRun, SAVE, applySkill, camera, renderer, scene, update, banner, dropCrate, useUlt, hitBarrel, barrels, turrets, debris };
 })();

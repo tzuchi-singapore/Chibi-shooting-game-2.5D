@@ -736,7 +736,7 @@ function animZombie(z, dt) {
 const spawnQ = [];
 function queueSpawn(type, x, z, opts) { spawnQ.push({ type, x, z, opts }); }
 function spawnPoint() {
-  if (isBase()) { const top = -MAP.h / 2; for (let k = 0; k < 30; k++) { const side = Math.random() < 0.2; const x = side ? (Math.random() < 0.5 ? -1 : 1) * (MAP.w / 2 - 4) : rnd(-MAP.w / 2 + 4, MAP.w / 2 - 4), z = side ? rnd(top + 12, top + 24) : rnd(top + 13, top + 17); const [i, j] = cellOf(x, z); if (!FF.block[j * FF.nx + i] && FF.dist[j * FF.nx + i] < 1e8) return [x, z]; } return [0, top + 4]; }
+  if (isBase()) { const top = -MAP.h / 2; for (let k = 0; k < 30; k++) { const x = rnd(-MAP.w / 2 + 4, MAP.w / 2 - 4), z = rnd(top + 2.5, top + 7); /* only the far end of the road */ const [i, j] = cellOf(x, z); if (!FF.block[j * FF.nx + i] && FF.dist[j * FF.nx + i] < 1e8) return [x, z]; } return [0, top + 4]; }
   for (let tries = 0; tries < 40; tries++) {
     const a = Math.random() * Math.PI * 2, r = rnd(15, 24); let x = P.pos.x + Math.cos(a) * r, z = P.pos.z + Math.sin(a) * r * 1.25;
     x = clamp(x, -MAP.w / 2 + 1.5, MAP.w / 2 - 1.5); z = clamp(z, -MAP.h / 2 + 1.5, MAP.h / 2 - 1.5);
@@ -1360,7 +1360,7 @@ Object.assign(BUILDS, {
 });
 const PLOT_OPTS = { def: ['turret', 'tesla', 'flamer', 'mortar', 'barracks'], eco: ['goldmine', 'camp', 'barracks'] };
 const TRAPS = ['spikes', 'mines', 'wall']; // placed freely OUTSIDE the walls
-const BASE = { x0: -19, x1: 19, z0: 4, z1: 38, gateW: 5.2 }; // fortified compound (zombies come from -z)
+const BASE = { x0: -19.4, x1: 19.4, z0: 22, z1: 51.4, gateW: 5.2 }; // fortified compound (zombies come from -z)
 const insideBase = (x, z) => x > BASE.x0 && x < BASE.x1 && z > BASE.z0 && z < BASE.z1;
 let GATE = null;
 BUILDS.gate = { name: 'Main Gate', ic: '🚪', cost: 110, hp: 1500, r: 2.8, range: 0, d: 'The only way in. Upgrade for durability.' };
@@ -1392,23 +1392,26 @@ const maxLvl = () => isBase() ? 5 : 3;
 const income = t => t.type === 'goldmine' ? 30 + 25 * (t.lvl - 1) : t.type === 'camp' ? 20 + 15 * (t.lvl - 1) : 0;
 
 async function buildOutpost() {
-  const st = STAGES[G.stage]; MAP = { w: 58, h: 80 };
+  const st = STAGES[G.stage]; MAP = { w: 40, h: 104 }; // one long road: horde spawns at the far end, your walled HQ blocks the other end
   const theme = st.id;
   scene.background = new THREE.Color(0x1a1a24); scene.fog = new THREE.Fog(0x1a1a24, 36, 70);
   sun.userData.off = V3(-12, 26, 10);
   const gtex = TEX.dirtImg || TEX.yardImg; groundPlane(gtex, MAP.w + 30, MAP.h + 30, [8, 11], theme === 'lab' ? 0x8a92a0 : theme === 'street' ? 0x8a8090 : 0xa89888);
   const H = MAP.h / 2, W = MAP.w / 2;
-  // perimeter: stacked containers on the sides, ruins at the top (zombie side)
-  for (let z = -H + 3; z <= H - 3; z += 6.3) { container(-W + 1.3, z, true, 2); container(W - 1.3, z, true, 2); }
-  for (let x = -W + 4; x <= W - 4; x += 6.3) container(x, H - 1.3, false, 2);
+  // the road's edges: a solid line of stacked containers on both sides — no side entrances
+  for (let z = -H + 3; z <= BASE.z0 - 2; z += 6.1) { container(-W + 1.3, z, true, 2); container(W - 1.3, z, true, 2); }
+  // far end: wrecked barricade where the horde pours out
+  for (const x of [-15, -8, 8, 15]) { barrel(x, -H + 1.5); barrel(x + 1.1, -H + 1.8); }
+  { const sign = boxMesh(6, 1.4, 0.2, new THREE.MeshStandardMaterial({ map: ctex(256, 64, (c, w, h) => { c.fillStyle = '#7a1a14'; c.fillRect(0, 0, w, h); c.fillStyle = '#ffd9a0'; c.font = 'bold 34px sans-serif'; c.textAlign = 'center'; c.fillText('☣ QUARANTINE ZONE', w / 2, 44); }), roughness: 0.8 })); sign.position.set(0, 2.6, -H + 2); sign.rotation.y = Math.PI; world.add(sign);
+    for (const sx of [-3.2, 3.2]) { const post = boxMesh(0.2, 3.3, 0.2, new THREE.MeshStandardMaterial({ color: 0x333333 })); post.position.set(sx, 1.65, -H + 2); world.add(post); } }
   // ---- the field (outside): obstacles that split the horde into lanes, themed per stage ----
-  for (const [x, z, r, s] of [[-16, -26, 0, 1], [15, -29, 0, 2], [-5, -16, 1, 1], [20, -12, 1, 1], [-21, -8, 0, 1]]) container(x, z, !!r, s);
-  for (const [x, z] of [[-9, -32], [7, -21], [-13, -17], [12, -6], [-3, -7], [22, -22], [-24, -32]]) { barrel(x, z); if (Math.random() < 0.6) barrel(x + 1, z + 0.3); }
-  for (const [x, z] of [[2, -34], [-8, -24], [9, -14]]) crate(x, z, rnd(1.1, 1.4));
-  if (theme === 'street') { for (const [x, z, r] of [[-10, -3, 0.3], [11, -18, 1.4], [-18, -18, 1.6]]) { const L = 4.2, Wd = 1.9; const g = new THREE.Group(); const body = boxMesh(Wd, 0.8, L, new THREE.MeshStandardMaterial({ map: TEX.car(pick(['#c83a3a', '#2f63c8', '#e0e0e0', '#e6b22e'])), roughness: 0.35, metalness: 0.6 })); body.position.y = 0.55; const cab = boxMesh(Wd * 0.88, 0.6, L * 0.5, new THREE.MeshStandardMaterial({ color: 0x1a2230, metalness: 0.8, roughness: 0.2 })); cab.position.set(0, 1.2, -0.2); g.add(body, cab);
+  for (const [x, z, r, s] of [[-11, -38, 1, 1], [10, -30, 1, 2], [-2, -20, 1, 1], [11, -10, 1, 1], [-11, -2, 1, 1]]) container(x, z, !!r, s);
+  for (const [x, z] of [[-7, -44], [5, -36], [-14, -26], [6, -18], [-4, -9], [14, 4], [-15, 10]]) { barrel(x, z); if (Math.random() < 0.6) barrel(x + 1, z + 0.3); }
+  for (const [x, z] of [[2, -47], [-6, -29], [8, -4]]) crate(x, z, rnd(1.1, 1.4));
+  if (theme === 'street') { for (const [x, z, r] of [[-8, -14, 0.3], [9, -23, 1.4], [-14, -33, 1.6]]) { const L = 4.2, Wd = 1.9; const g = new THREE.Group(); const body = boxMesh(Wd, 0.8, L, new THREE.MeshStandardMaterial({ map: TEX.car(pick(['#c83a3a', '#2f63c8', '#e0e0e0', '#e6b22e'])), roughness: 0.35, metalness: 0.6 })); body.position.y = 0.55; const cab = boxMesh(Wd * 0.88, 0.6, L * 0.5, new THREE.MeshStandardMaterial({ color: 0x1a2230, metalness: 0.8, roughness: 0.2 })); cab.position.set(0, 1.2, -0.2); g.add(body, cab);
       const rr = Math.round(r / (Math.PI / 2)) * Math.PI / 2; g.rotation.y = rr; g.position.set(x, 0, z); world.add(g); const ax = Math.abs(Math.sin(rr)) > 0.5; addBox(x, z, ax ? L : Wd, ax ? Wd : L, 1.5); ANIMATED.push({ k: 'fire', pos: V3(x, 1.6, z) }); light(0xff7a20, 16, 9, x, 2.5, z); }
-    const bus = await makeProp('s3_shuttle_bus', 9, 0); if (bus) { bus.obj.position.set(4, 0, -27); world.add(bus.obj); addBox(4, -27, bus.sx, bus.sz, bus.sy); ANIMATED.push({ k: 'fire', pos: V3(4, bus.sy, -27) }); light(0xff7a20, 26, 14, 4, 4, -27); } }
-  if (theme === 'lab') { for (const [x, z] of [[-12, -10], [14, -20], [-2, -26]]) { const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 2.4, 18), new THREE.MeshStandardMaterial({ color: 0x40ff70, emissive: 0x23c040, emissiveIntensity: 1.2, transparent: true, opacity: 0.75, roughness: 0.1 })); tank.position.set(x, 1.2, z); world.add(tank); addBox(x, z, 1.7, 1.7, 2.4); ANIMATED.push({ m: tank, k: 'pulse', ph: Math.random() * 6 }); light(0x40ff70, 12, 9, x, 2.6, z); } }
+    const bus = await makeProp('s3_shuttle_bus', 9, 0); if (bus) { bus.obj.position.set(3, 0, -42); world.add(bus.obj); addBox(3, -42, bus.sx, bus.sz, bus.sy); ANIMATED.push({ k: 'fire', pos: V3(3, bus.sy, -42) }); light(0xff7a20, 26, 14, 3, 4, -42); } }
+  if (theme === 'lab') { for (const [x, z] of [[-10, -16], [12, -26], [-2, -36]]) { const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 2.4, 18), new THREE.MeshStandardMaterial({ color: 0x40ff70, emissive: 0x23c040, emissiveIntensity: 1.2, transparent: true, opacity: 0.75, roughness: 0.1 })); tank.position.set(x, 1.2, z); world.add(tank); addBox(x, z, 1.7, 1.7, 2.4); ANIMATED.push({ m: tank, k: 'pulse', ph: Math.random() * 6 }); light(0x40ff70, 12, 9, x, 2.6, z); } }
   // ---- the compound: concrete + sandbag walls, one gate ----
   const conc = new THREE.MeshStandardMaterial({ map: TEX.wall, color: 0xb8b4aa, roughness: 0.9 }), cap = new THREE.MeshStandardMaterial({ map: TEX.wallTop, roughness: 0.8 }), sbM = new THREE.MeshStandardMaterial({ color: 0xb59a6a, roughness: 1 }), steel = new THREE.MeshStandardMaterial({ color: 0x3a3f46, metalness: 0.8, roughness: 0.35 });
   const neon = theme === 'street' ? pick([0xff2bd6, 0x2bf0ff]) : theme === 'lab' ? 0x3ab0ff : null;
@@ -1421,7 +1424,7 @@ async function buildOutpost() {
     if (neon) { const strip = glowBox(along ? len : 0.06, 0.08, along ? 0.06 : len, neon, cx + (along ? 0 : (cx < 0 ? 0.47 : -0.47)), 1.6, cz + (along ? -0.47 : 0)); ANIMATED.push({ m: strip, k: 'neon', ph: Math.random() * 9 }); } };
   const gx = BASE.gateW / 2;
   fortWall(BASE.x0, BASE.z0, -gx, BASE.z0); fortWall(gx, BASE.z0, BASE.x1, BASE.z0);
-  fortWall(BASE.x0, BASE.z0, BASE.x0, BASE.z1 + 0.5); fortWall(BASE.x1, BASE.z0, BASE.x1, BASE.z1 + 0.5);
+  fortWall(BASE.x0, BASE.z0, BASE.x0, BASE.z1 + 0.5); fortWall(BASE.x1, BASE.z0, BASE.x1, BASE.z1 + 0.5); fortWall(BASE.x0, BASE.z1, BASE.x1, BASE.z1);
   // corner watchtowers
   for (const [x, z] of [[BASE.x0, BASE.z0], [BASE.x1, BASE.z0]]) { const tw = boxMesh(1.6, 3.4, 1.6, conc); tw.position.set(x, 1.7, z); world.add(tw); const roof = boxMesh(2, 0.2, 2, steel); roof.position.set(x, 3.5, z); world.add(roof); const sl = light(0xfff2c0, 0, 18, x, 3.2, z - 1); G.spot = G.spot || []; G.spot.push(sl); }
   // the gate
@@ -1429,10 +1432,10 @@ async function buildOutpost() {
   // base floor: sandy pad + lamp posts
   const pad = new THREE.Mesh(new THREE.PlaneGeometry(BASE.x1 - BASE.x0, BASE.z1 - BASE.z0), new THREE.MeshStandardMaterial({ map: TEX.sidewalk, color: 0x9a8f80, roughness: 0.95 })); pad.material.map = TEX.sidewalk.clone(); pad.material.map.needsUpdate = true; pad.material.map.repeat.set(12, 11); pad.rotation.x = -Math.PI / 2; pad.position.set(0, 0.012, (BASE.z0 + BASE.z1) / 2); pad.receiveShadow = true; world.add(pad);
   G.lamps = [];
-  for (const [x, z] of [[-16, 11], [16, 11], [-16, 34], [16, 34], [-4, 17], [4, 17]]) { const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4, 8), new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.7 })); pole.position.set(x, 2, z); pole.castShadow = true; world.add(pole);
+  for (const [x, z] of [[-17, 28], [17, 28], [-17, 48], [17, 48], [-5, 36], [5, 36]]) { const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4, 8), new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.7 })); pole.position.set(x, 2, z); pole.castShadow = true; world.add(pole);
     const bulb = glowBox(0.5, 0.18, 0.5, 0xffc070, x, 4, z); const l = light(0xffb860, 0, 16, x, 3.8, z); G.lamps.push({ l, bulb }); addBox(x, z, 0.3, 0.3, 4); }
   // HQ
-  HQ = { pos: V3(0, 0, 31.5), hp: 0, hpMax: 0, r: 3 };
+  HQ = { pos: V3(0, 0, 45), hp: 0, hpMax: 0, r: 3 };
   HQ.hpMax = HQ.hp = 5000 * (1 + 0.5 * G.stage) * (1 + 0.1 * hqLv('hp')) * DIFFS[G.diff].dmg ** 0.5;
   const hg = new THREE.Group(); hg.position.copy(HQ.pos); world.add(hg); HQ.g = hg;
   if (await optProp('wv_hq')) { const p = await makeProp('wv_hq', 6.6); if (p) { p.obj.traverse(o => { if (o.isMesh) o.castShadow = true; }); hg.add(p.obj); } }
@@ -1451,8 +1454,8 @@ async function buildOutpost() {
   const hring = new THREE.Mesh(new THREE.RingGeometry(3.6, 4, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x5aff6a, transparent: true, opacity: 0.35, depthWrite: false })); hring.position.set(HQ.pos.x, 0.03, HQ.pos.z); world.add(hring);
   // build plots (glowing circles like Duck Survival)
   const P0 = (x, z, kind) => plots.push({ x, z, kind, t: null });
-  for (const [x, z] of [[-15.5, 8], [-10, 8], [-5.6, 8.6], [5.6, 8.6], [10, 8], [15.5, 8], [-13, 14], [13, 14]]) P0(x, z, 'def'); // flank the gate = kill zone
-  for (const [x, z] of [[-14.5, 20.5], [-7.5, 22], [7.5, 22], [14.5, 20.5], [-14, 29], [14, 29]]) P0(x, z, 'eco');
+  for (const [x, z] of [[-15.5, 26], [-10, 26], [-5.6, 26.6], [5.6, 26.6], [10, 26], [15.5, 26], [-13.5, 32], [-7, 32], [7, 32], [13.5, 32]]) P0(x, z, 'def'); // flank the gate = kill zone
+  for (const [x, z] of [[-15, 38.5], [-8.5, 38.5], [8.5, 38.5], [15, 38.5], [-14.5, 46], [-8.5, 47], [8.5, 47], [14.5, 46]]) P0(x, z, 'eco');
   const plotTex = ctex(128, 128, (c, w, h) => { c.strokeStyle = '#fff'; c.lineWidth = 6; c.setLineDash([14, 10]); c.beginPath(); c.arc(64, 64, 56, 0, 7); c.stroke(); c.setLineDash([]); c.font = 'bold 54px sans-serif'; c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('+', 64, 66); });
   for (const p of plots) { const col = p.kind === 'wall' ? 0xffc83d : p.kind === 'eco' ? 0x5ad8ff : 0x5aff6a;
     const m = new THREE.Mesh(flatGeo, new THREE.MeshBasicMaterial({ map: plotTex, color: col, transparent: true, opacity: 0.8, depthWrite: false })); m.scale.setScalar(p.kind === 'wall' ? 3 : 2.6); m.position.set(p.x, 0.04, p.z); world.add(m); p.ring = m; }
@@ -1597,10 +1600,11 @@ function startDay(first) {
     const base = 40 + 10 * G.wave; total += base; for (let k = 0; k < 4; k++) dropCoin(HQ.pos.x + rnd(-2, 2), HQ.pos.z - 3, base / 4); G.magnetAll = 4;
     HQ.hp = Math.min(HQ.hpMax, HQ.hp + HQ.hpMax * 0.15); for (const t of towers) if (!t.temp && t.hpMax && !t.broken) t.hp = Math.min(t.hpMax, t.hp + t.hpMax * 0.25); }
   if (GATE && !GATE.broken) GATE.hp = GATE.hpMax; // engineers patch the dents overnight
-  if (!first) { const sx = rnd(-15, 15), sz = rnd(-24, -8); later(1.5, () => { dropCrate([sx, sz]); toast('📦 Supply drop landed OUTSIDE the gate — go grab it!'); }); }
+  if (!first) { const sx = rnd(-14, 14), sz = rnd(-16, 12); later(1.5, () => { dropCrate([sx, sz]); toast('📦 Supply drop landed OUTSIDE the gate — go grab it!'); }); }
   const nn = G.wave + 1, cnt = Math.round(24 + nn * 9 + nn * nn * 2.4 + G.stage * (20 + nn * 4)), st = STAGES[G.stage]; const spec = [...new Set(st.pool.filter(p => (p[2] || 1) <= nn).map(p => ZDEF[p[0]].ranged ? '🤮 spitters' : ZDEF[p[0]].leap ? '🐾 leapers' : ZDEF[p[0]].burst ? '💥 bloaters' : ZDEF[p[0]].armor ? '🛡 armored' : null).filter(Boolean))];
   later(3.2, () => { if (G.phase === 'day') toast(`🔭 Night ${nn}: ~${cnt} zombies${spec.length ? ' · ' + spec.join(' · ') : ''}${nn === 4 ? ' · ELITES' : nn === NIGHTS ? ' · ☠ BOSS' : ''}`); });
-  banner(first ? '☀ DAY 1 — BUILD YOUR BASE' : `☀ DAY ${G.dayN}`, first ? 'Build inside the walls. Walk to the gate to go out — it closes behind you.' : `+${Math.round(total)} gold · base repaired 15%`, '#ffd23a');
+  if (first) G.intro = 4.5; // fly down the road from the horde's end to your HQ
+  banner(first ? '☀ DAY 1 — BUILD YOUR BASE' : `☀ DAY ${G.dayN}`, first ? 'The horde marches down this road to your HQ. Build inside the walls — the gate opens for you.' : `+${Math.round(total)} gold · base repaired 15%`, '#ffd23a');
   $('nightBtn').classList.remove('hide'); $('nightBtn').innerHTML = (G.wave + 1 >= NIGHTS ? '☠ START FINAL NIGHT' : `🌙 START NIGHT ${G.wave + 1}`);
 }
 function startNight() {
@@ -1791,6 +1795,7 @@ function update(dt) {
   FX.updateFX(dt); updDmgNums(dt);
   // ---- camera ----
   const tgt = V3(P.pos.x, 0, P.pos.z);
+  if (G.intro > 0) { G.intro -= dt; const k = clamp(1 - G.intro / 4.5, 0, 1), e = k * k * (3 - 2 * k), z0 = -MAP.h / 2 + 8; tgt.set(P.pos.x * e, 0, z0 + (P.pos.z - z0) * e); G.camT = tgt.clone(); }
   G.camT = G.camT ? G.camT.lerp(tgt, Math.min(1, dt * 6)) : tgt.clone();
   camera.position.copy(G.camT).add(CAM_OFF); shakeA = Math.max(0, shakeA - dt * 2.5);
   if (shakeA > 0) camera.position.add(V3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(shakeA * 0.35));

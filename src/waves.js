@@ -219,7 +219,7 @@ function makeTextures() {
 makeTextures();
 const texLoader = new THREE.TextureLoader();
 function imgTex(url) { const t = texLoader.load(url); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; }
-TEX.yardImg = imgTex('assets/waves/floor_yard.jpg'); TEX.dirtImg = imgTex('assets/waves/floor_dirt.jpg'); TEX.labImg = imgTex('assets/waves/floor_lab.jpg');
+TEX.yardImg = imgTex('assets/waves/floor_yard.jpg'); TEX.dirtImg = imgTex('assets/waves/floor_dirt.jpg'); TEX.labImg = imgTex('assets/waves/floor_lab.jpg'); TEX.concImg = imgTex('assets/waves/wall_concrete.jpg');
 const MAT = {
   shadow: new THREE.MeshBasicMaterial({ map: TEX.shadow, transparent: true, depthWrite: false }),
   laser: new THREE.MeshBasicMaterial({ map: TEX.laser, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
@@ -646,6 +646,11 @@ function zombieAI(z, dt) {
   const d = z.d; const BT = isBase() ? baseTarget(z) : null; const tx = BT ? BT.x : P.pos.x, tz = BT ? BT.z : P.pos.z;
   const toP = _tmp.set(tx - z.pos.x, 0, tz - z.pos.z); const dist = toP.length(); toP.normalize();
   if (z.rise > 0) { z.rise -= dt; return; }
+  if (z.climb > 0) { z.climb -= dt; const k = 1 - Math.max(0, z.climb) / 1.5; z.pos.z = z.cz0 + (z.cz1 - z.cz0) * k; z.c.holder.position.y = Math.sin(k * Math.PI) * 2.7; z.vel.set(0, 0, 0); z.yaw = 0; if (z.climb <= 0) { z.c.holder.position.y = 0; FX.emit({ pos: z.pos.clone().setY(0.2), tex: 'smoke', life: 0.5, size0: 0.6, size1: 1.6, color: 0x998877 }); } return; }
+  if (isBase() && !d.boss && z.pos.z < BASE.z0 && z.pos.z > BASE.z0 - 1.9 && Math.abs(z.pos.x) > BASE.gateW / 2 + 0.7 && z.pos.x > BASE.x0 + 0.6 && z.pos.x < BASE.x1 - 0.6) { // pressed against the wall: leapers vault it, some others climb over
+    z.wallT = (z.wallT || 0) + dt; const lim = d.leap ? 1.2 : (G.wave >= 3 && z.id % 4 === 0) ? 7 : 1e9;
+    if (z.wallT > lim) { z.climb = 1.5; z.cz0 = z.pos.z; z.cz1 = BASE.z0 + 1.3; z.wallT = 0; sfx('screech', 0.3); }
+  } else z.wallT = 0;
   let spd = z.spd * (1 - z.slow); z.slow = Math.max(0, z.slow - dt * 0.4);
   if (z.affix) { if (z.affix === 'berserk' && z.hp < z.hpMax * 0.5) { spd *= 1.45; if (Math.random() < dt * 8) FX.emit({ pos: z.pos.clone().setY(1.2), tex: 'glow', color: 0xff2a1a, life: 0.3, size0: 0.4, size1: 0.1 }); }
     if (z.regen) z.hp = Math.min(z.hpMax, z.hp + z.hpMax * z.regen * dt);
@@ -658,6 +663,7 @@ function zombieAI(z, dt) {
   if (los) dir = toP; else dir = flowDir(z.pos.x, z.pos.z) || toP;
   // stuck watchdog: no progress toward the player for a while -> relocate near the player (out of view)
   z.chk = (z.chk ?? 0) - dt; if (z.chk <= 0) { if (z.lastD !== undefined && dist > z.lastD - 0.5 && dist > 3 && !z.ab.state && !z.tgtT && z.atkT <= 0) z.stuck = (z.stuck || 0) + 1; else z.stuck = 0; z.lastD = dist; z.chk = 2;
+    if (z.stuck >= 3 && isBase() && (insideBase(z.pos.x, z.pos.z) || z.pos.z > BASE.z0 - 14)) z.stuck = 0; // queuing at the gate / inside: not lost
     if (z.stuck >= 3) { const [sx, sz] = spawnPoint(); z.pos.set(sx, 0, sz); z.stuck = 0; z.rise = 0.6; z.lastD = undefined; } }
   const ab = z.ab; ab.t -= dt;
   // ---- specials ----
@@ -687,7 +693,7 @@ function zombieAI(z, dt) {
   // ---- melee ----
   z.atkCd -= dt;
   // towers & barricades close by get smashed (bosses and rammers wreck them faster)
-  if (!z.tgtT || z.tgtT.hp <= 0 || !towers.includes(z.tgtT)) { z.tgtT = null; for (const t of towers) { if (t.temp || t.drop < 1) continue; const c = t.col; const cx = clamp(z.pos.x, c.x0, c.x1), cz = clamp(z.pos.z, c.z0, c.z1); if (Math.hypot(z.pos.x - cx, z.pos.z - cz) < d.r + 0.55 && dist > 1.6) { z.tgtT = t; break; } } }
+  if (!z.tgtT || z.tgtT.hp <= 0 || !towers.includes(z.tgtT) || (z.tgtT.type === 'gate' && !z.tgtT.closed)) { z.tgtT = null; for (const t of towers) { if (t.temp || t.drop < 1 || (t.type === 'gate' && (t.broken || !t.closed))) continue; const c = t.col; const cx = clamp(z.pos.x, c.x0, c.x1), cz = clamp(z.pos.z, c.z0, c.z1); if (Math.hypot(z.pos.x - cx, z.pos.z - cz) < d.r + 0.55 && dist > 1.6) { z.tgtT = t; break; } } }
   if (z.tgtT) { spd = 0; const c = z.tgtT.col; z.yaw = Math.atan2(clamp(z.pos.x, c.x0, c.x1) - z.pos.x, clamp(z.pos.z, c.z0, c.z1) - z.pos.z) || z.yaw; if (z.atkCd <= 0) { z.atkCd = d.boss ? 1.2 : 1.0; z.atkT = 0.01; z.hitT0 = true; }
     if (z.atkT > 0.5 && z.hitT0) { z.hitT0 = false; damageTower(z.tgtT, z.dmg * (d.boss || d.elite ? 3 : 1.4)); } }
   else if (dist < d.r + 0.75 && (los || dist < d.r + 0.3)) { spd = 0; if (z.atkCd <= 0) { z.atkCd = d.boss ? 1.4 : 1.0; z.atkT = 0.01; } }
@@ -707,7 +713,7 @@ const _near = [];
 function separate() {
   for (const z of zombies) { if (!z.alive) continue; near(z.pos.x, z.pos.z, 1.5, _near);
     for (const o of _near) { if (o === z || !o.alive || o.id < z.id) continue; const dx = z.pos.x - o.pos.x, dz = z.pos.z - o.pos.z; const rr = z.d.r + o.d.r; const d2 = dx * dx + dz * dz; if (d2 < rr * rr && d2 > 1e-6) { const d = Math.sqrt(d2), p = (rr - d) / d * 0.5; const wz = o.d.r / rr, wo = z.d.r / rr; z.pos.x += dx * p * wz * 1.2; z.pos.z += dz * p * wz * 1.2; o.pos.x -= dx * p * wo * 1.2; o.pos.z -= dz * p * wo * 1.2; } }
-    pushOut(z.pos, z.d.r * 0.85);
+    if (!(z.climb > 0)) pushOut(z.pos, z.d.r * 0.85);
   }
 }
 function animZombie(z, dt) {
@@ -719,7 +725,7 @@ function animZombie(z, dt) {
   z.c.rig.apply(pose);
   const h = z.c.holder; h.rotation.y = z.yaw; // Tripo characters face +Z
   if (z.rise > 0) { h.position.y = -z.rise * 2.2; }
-  else if (z.ab.state !== 'leap') h.position.y = 0;
+  else if (z.ab.state !== 'leap' && !(z.climb > 0)) h.position.y = 0;
   if (!z.alive) { z.deadT += dt; h.rotation.x = -Math.min(1.45, z.deadT * 5); h.position.y = Math.min(0, -(z.deadT - 0.8) * 1.2); }
   // hit flash (squash) + slow tint
   const s = 1 + Math.max(0, z.hitT) * 0.9; z.hitT -= dt * 6; h.scale.set(s, 2 - s, s);
@@ -996,8 +1002,8 @@ async function dropItem(kind, x, z) {
   if (kind === 'medkit') { const p = await itemProto('medkit'); if (p) { const c = p.clone(true); c.scale.multiplyScalar(1.6); c.position.y = 0.3; g.add(c); d.spin = c; } }
   else { const mm = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.1, 8, 20, Math.PI * 1.4), new THREE.MeshStandardMaterial({ color: 0xff3030, metalness: 0.6, roughness: 0.3 })); mm.position.y = 0.6; g.add(mm); d.spin = mm; }
 }
-async function dropCrate() { // weapon supply crate
-  let x, z; for (let k = 0; k < 30; k++) { const a = Math.random() * 6.28, r = rnd(4, 9); x = clamp(P.pos.x + Math.cos(a) * r, -MAP.w / 2 + 3, MAP.w / 2 - 3); z = clamp(P.pos.z + Math.sin(a) * r, -MAP.h / 2 + 3, MAP.h / 2 - 3); const [i, j] = cellOf(x, z); if (!FF.block[j * FF.nx + i] && FF.dist[j * FF.nx + i] < 40) break; }
+async function dropCrate(at) { // weapon supply crate
+  let x, z; if (at) { x = at[0]; z = at[1]; } else for (let k = 0; k < 30; k++) { const a = Math.random() * 6.28, r = rnd(4, 9); x = clamp(P.pos.x + Math.cos(a) * r, -MAP.w / 2 + 3, MAP.w / 2 - 3); z = clamp(P.pos.z + Math.sin(a) * r, -MAP.h / 2 + 3, MAP.h / 2 - 3); const [i, j] = cellOf(x, z); if (!FF.block[j * FF.nx + i] && FF.dist[j * FF.nx + i] < 40) break; }
   const cur = GUNS[P.gunId]; const maxR = Math.min(3, G.stage + (G.wave >= 6 ? 1 : 0) + (G.diff ? 1 : 0)); const curDps = gunDps(P.gunId);
   const opts = GUN_ORDER.filter(id => id !== P.gunId && GUNS[id].r <= maxR && gunDps(id) > curDps * 1.05);
   let id = opts.length ? pick(opts) : 'LEVEL'; if (Math.random() < 0.55 || G.wave <= 2) id = 'KIT:' + pick(G.wave < 3 ? ['turret', 'wall', 'mines'] : B_ORDER);
@@ -1012,7 +1018,7 @@ async function dropCrate() { // weapon supply crate
   chute.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(cords), new THREE.LineBasicMaterial({ color: 0x222222 })));
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 6, 18, 1, true), new THREE.MeshBasicMaterial({ color: 0xffc83d, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); beam.position.y = 3; beam.visible = false; g.add(beam);
   const tele = teleRing(x, z, 1.4, 0xffc83d);
-  const d = { kind: 'gun', gun: id, pos: V3(x, 0, z), m: g, body, chute, beam, tele, t: 0, item: true, life: 32, falling: true, vy: -3.6 }; drops.push(d);
+  const d = { kind: 'gun', gun: id, pos: V3(x, 0, z), m: g, body, chute, beam, tele, t: 0, item: true, life: at ? 1e9 : 32, falling: true, vy: -3.6 }; drops.push(d);
   sfx('chopper', 0.25);
   if (id.startsWith('KIT:')) { beam.material.color.set(0x5aff6a); const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: ctex(128, 128, (c, w, h) => { c.font = '96px serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(BUILDS[id.slice(4)].ic, 64, 70); }), depthWrite: false })); sp.scale.setScalar(1.1); sp.position.y = 1.4; sp.visible = false; g.add(sp); d.spin = sp; }
   else if (id !== 'LEVEL') { beam.material.color.set(RAR[GUNS[id].r].c); const p = await weaponProto(id); if (p) { const w = cloneWeapon(p); w.scale.multiplyScalar(1.6); w.position.y = 1.2; w.visible = false; g.add(w); d.spin = w; } }
@@ -1190,8 +1196,8 @@ async function buildTeslaModel(T, g) {
   const l = new THREE.PointLight(0x5ad8ff, 6, 6, 2); l.position.y = 1.95; g.add(l); T.light = l; T.muzzleL = V3(0, 1.95, 0);
 }
 async function buildWallModel(T, g) {
-  const p = await makeProp('m_barricade', isBase() ? 6.4 : 3.4); if (p) { p.obj.traverse(o => { if (o.isMesh) o.castShadow = true; }); g.add(p.obj); T.sx = p.sx; T.sz = p.sz; }
-  else { const m = boxMesh(isBase() ? 6.4 : 3.4, 1.1, 0.7, new THREE.MeshStandardMaterial({ map: TEX.crate })); m.position.y = 0.55; g.add(m); T.sx = 3.4; T.sz = 0.7; }
+  const p = await makeProp('m_barricade', 3.4); if (p) { p.obj.traverse(o => { if (o.isMesh) o.castShadow = true; }); g.add(p.obj); T.sx = p.sx; T.sz = p.sz; }
+  else { const m = boxMesh(3.4, 1.1, 0.7, new THREE.MeshStandardMaterial({ map: TEX.crate })); m.position.y = 0.55; g.add(m); T.sx = 3.4; T.sz = 0.7; }
 }
 async function placeTower(type, x, z, o = {}) {
   const B = BUILDS[type]; const g = new THREE.Group(); g.position.set(x, 0, z); world.add(g);
@@ -1213,7 +1219,7 @@ async function placeTower(type, x, z, o = {}) {
 }
 function placeMine(x, z, lvl) { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.3, 0.12, 12), new THREE.MeshStandardMaterial({ color: 0x3a3a2a, emissive: 0xff2020, emissiveIntensity: 0.6 })); m.position.set(x, 0.06, z); world.add(m);
   mines.push({ pos: V3(x, 0, z), m, t: 0, dmg: 90 * (1 + 0.8 * G.stage) * (1 + 0.05 * G.wave), R: 3, perm: true }); }
-function damageTower(T, dmg) { if (T.hp <= 0 || T.temp || !T.hpMax) return; T.hp -= dmg; T.hitT = 0.2; if (Math.random() < 0.4) FX.sparks(T.pos.clone().setY(1), null, 3); if (T.hp <= 0) destroyTower(T); }
+function damageTower(T, dmg) { if (T.hp <= 0 || T.temp || !T.hpMax) return; if (T.type === 'gate') { if (T.broken || !T.closed) return; dmg *= 0.75; } T.hp -= dmg; T.hitT = 0.2; if (Math.random() < 0.4) FX.sparks(T.pos.clone().setY(1), null, 3); if (T.hp <= 0) { if (T.type === 'gate') breakGate(T); else destroyTower(T); } }
 function destroyTower(T) {
   if (T.collapse !== undefined) return; const ci = colliders.indexOf(T.col); if (ci >= 0) colliders.splice(ci, 1); FF.dirty = true; if (T.plot) T.plot.t = null;
   if (T.bar) { T.bar.visible = T.barBg.visible = T.lvDot.visible = false; }
@@ -1250,6 +1256,7 @@ function updateTowers(dt) { const M = heroMul(); if (FF.dirty) { FF.dirty = fals
   if (t.hpMax && !t.temp && t.hp < t.hpMax * 0.5) { if (t.topY === undefined) t.topY = new THREE.Box3().setFromObject(t.g).max.y * 0.8; const top = t.topY, sev = t.hp < t.hpMax * 0.25 ? 2 : 1;
     if (Math.random() < dt * 6 * sev) FX.emit({ pos: V3(pos.x + rnd(-.5, .5), top, pos.z + rnd(-.5, .5)), tex: 'smoke', additive: false, color: 0x2e2b2a, vel: V3(rnd(-.3, .3), rnd(1.2, 2), rnd(-.3, .3)), life: 1.6, size0: 0.4, size1: 1.8, floor: false });
     if (sev > 1 && Math.random() < dt * 10) FX.flame(V3(pos.x + rnd(-.6, .6), top * 0.7, pos.z + rnd(-.6, .6)), 0.7, 1.5); if (sev > 1 && Math.random() < dt * 2) FX.sparks(V3(pos.x, top * 0.6, pos.z), null, 2); }
+  if (t.type === 'gate') { if (t.bar) { const f = Math.max(0, t.hp / t.hpMax); t.bar.scale.x = 1.3 * f; t.bar.position.x = -0.65 * (1 - f); } continue; }
   const P2 = towerPow(t); t.cd -= dt;
   if (t.type === 'turret') {
     const best = nearestZombie(pos, BUILDS.turret.range * (1 + 0.1 * (t.lvl - 1))); const aligned = aimTower(t, best, dt);
@@ -1289,7 +1296,8 @@ function canAfford(type) { return (P.kits[type] || 0) > 0 || P.coins >= BUILDS[t
 function openBuildBar() {
   if (!P || !P.alive || G.placing) return; const bar = $('buildBar');
   if (!bar.classList.contains('hide')) { bar.classList.add('hide'); return; }
-  bar.innerHTML = B_ORDER.map(k => { const B = BUILDS[k], kit = P.kits[k] || 0, ok = canAfford(k);
+  const list = isBase() ? TRAPS : B_ORDER;
+  bar.innerHTML = list.map(k => { const B = BUILDS[k], kit = P.kits[k] || 0, ok = canAfford(k);
     return `<div class="bcard ${ok ? '' : 'off'}" data-b="${k}"><div class="bic">${B.ic}</div><b>${B.name}</b><span>${kit ? `<em>FREE ×${kit}</em>` : `💰 ${B.cost}`}</span><small>${B.d}</small></div>`; }).join('') + `<div class="bcard x" data-b="x">✖</div>`;
   bar.classList.remove('hide'); sfx('ui', 0.5);
   bar.querySelectorAll('.bcard').forEach(e => e.onclick = ev => { ev.stopPropagation(); const k = e.dataset.b; bar.classList.add('hide'); if (k !== 'x' && canAfford(k)) startPlacing(k); else if (k !== 'x') toast('Not enough coins — kill zombies to earn more 💰'); });
@@ -1313,6 +1321,7 @@ function moveGhost(x, z) {
   for (const c of colliders) { if (towers.some(t => t.col === c) || barrels.some(b => b.col === c && b.alive)) { /* overlap check below */ }
     if (x + hr > c.x0 && x - hr < c.x1 && z + hr > c.z0 && z - hr < c.z1) { ok = false; break; } }
   if (ok && pl.type !== 'mines' && Math.hypot(x - P.pos.x, z - P.pos.z) < r + 0.5) ok = false;
+  if (ok && isBase() && (insideBase(x, z) || Math.hypot(x - BASE.x0, z - BASE.z0) < 1 || (Math.abs(x) < BASE.gateW / 2 + 1 && Math.abs(z - BASE.z0) < 2.5))) ok = false; // traps go outside, not in the gateway
   pl.ok = ok; pl.foot.material = ok ? ghostMats.ok : ghostMats.bad;
 }
 const _ray = new THREE.Raycaster(), _plane = new THREE.Plane(V3(0, 1, 0), 0), _hit = V3(), _ndc = new THREE.Vector2();
@@ -1327,11 +1336,14 @@ function updateBuildBadge() { const n = Object.values(P.kits).reduce((a, b) => a
 // contextual upgrade: stand next to one of your towers
 let nearT = null;
 function updateUpgradePrompt() {
-  nearT = null; if (P && P.alive && !G.placing) { let bd = 2.6; for (const t of towers) { if (t.temp || t.drop < 1) continue; const d = Math.hypot(t.pos.x - P.pos.x, t.pos.z - P.pos.z) - t.r; if (d < bd) { bd = d; nearT = t; } } }
-  const b = $('upBtn'); if (!nearT || nearT.lvl >= maxLvl() || (isBase() && curPlot)) { b.classList.add('hide'); return; } const c = upCost(nearT); b.classList.remove('hide');
-  b.innerHTML = `⬆ ${BUILDS[nearT.type].name} Lv${nearT.lvl + 1}<br><small>💰 ${c}${nearT.hp < nearT.hpMax ? ' · repairs' : ''}${income(nearT) ? ' · +' + (income({ type: nearT.type, lvl: nearT.lvl + 1 }) - income(nearT)) + ' gold/day' : ''}${nearT.type === 'barracks' && soldierCount({ lvl: nearT.lvl + 1 }) > soldierCount(nearT) ? ' · +1 soldier' : ''}</small>`; b.classList.toggle('off', P.coins < c);
+  nearT = null; if (P && P.alive && !G.placing) { let bd = 2.6; if (GATE && insideBase(P.pos.x, P.pos.z) && Math.hypot(P.pos.x - GATE.pos.x, P.pos.z - GATE.pos.z) < 4.2) { nearT = GATE; bd = -1; } for (const t of towers) { if (t.temp || t.drop < 1 || t.type === 'gate' || t.collapse !== undefined) continue; const d = Math.hypot(t.pos.x - P.pos.x, t.pos.z - P.pos.z) - t.r; if (d < bd) { bd = d; nearT = t; } } }
+  const b = $('upBtn'); if (nearT && nearT.type === 'gate' && nearT.broken) { const c = Math.round(upCost(nearT) * 0.6); b.classList.remove('hide'); b.innerHTML = `🔧 REPAIR GATE<br><small>💰 ${c}</small>`; b.classList.toggle('off', P.coins < c); return; }
+  if (!nearT || nearT.lvl >= maxLvl() || (isBase() && curPlot)) { b.classList.add('hide'); return; } const c = upCost(nearT); b.classList.remove('hide');
+  b.innerHTML = `⬆ ${BUILDS[nearT.type].name} Lv${nearT.lvl + 1}<br><small>💰 ${c}${nearT.type === 'gate' ? ' · +50% durability' : ''}${nearT.hp < nearT.hpMax ? ' · repairs' : ''}${income(nearT) ? ' · +' + (income({ type: nearT.type, lvl: nearT.lvl + 1 }) - income(nearT)) + ' gold/day' : ''}${nearT.type === 'barracks' && soldierCount({ lvl: nearT.lvl + 1 }) > soldierCount(nearT) ? ' · +1 soldier' : ''}</small>`; b.classList.toggle('off', P.coins < c);
 }
-function upgradeNear() { const t = nearT; if (!t || t.lvl >= maxLvl()) return; const c = upCost(t); if (P.coins < c) { toast('Need 💰' + c); return; } P.coins -= c; t.lvl++; t.hpMax *= 1.4; t.hp = t.hpMax;
+function upgradeNear() { const t = nearT; if (t && t.type === 'gate' && t.broken) { const c = Math.round(upCost(t) * 0.6); if (P.coins < c) { toast('Need 💰' + c); return; } P.coins -= c; repairGate(t); return; }
+  if (!t || t.lvl >= maxLvl()) return; const c = upCost(t); if (P.coins < c) { toast('Need 💰' + c); return; } P.coins -= c; t.lvl++; t.hpMax *= 1.4; t.hp = t.hpMax;
+  if (t.type === 'gate') { for (const o of t.doors) o.d.children[0].material = o.d.children[0].material; t.hpMax *= 1.5 / 1.4; t.hp = t.hpMax; for (const o of t.doors) for (const ch of o.d.children) if (ch.material && ch.material.color && !ch.material.map) ch.material = ch.material.clone(), ch.material.color.multiplyScalar(0.85); } else
   t.g.scale.setScalar(1 + (t.lvl - 1) * 0.06); t.land = 0; t.topY = undefined; FX.emit({ pos: t.pos.clone().setY(1), tex: 'ring', life: 0.4, size0: 0.5, size1: 4, color: 0xffc83d }); for (let k = 0; k < 16; k++) FX.emit({ pos: t.pos.clone().add(V3(rnd(-1, 1), rnd(0.2, 2), rnd(-1, 1))), tex: 'spark', color: 0xffd23a, vel: V3(0, rnd(1.5, 3.5), 0), life: rnd(0.6, 1.1), size0: 0.14, size1: 0.02, floor: false }); sfx('ding', 0.7); toast(`${BUILDS[t.type].name} upgraded to Lv${t.lvl}!`); }
 
 // ============================================================
@@ -1346,7 +1358,12 @@ Object.assign(BUILDS, {
   mortar:   { name: 'Mortar Tower', ic: '💣', cost: 180, hp: 520, r: 0.9, range: 18, d: 'Long-range splash shells' },
   spikes:   { name: 'Spike Trap', ic: '🗡️', cost: 50, hp: 0, r: 1.6, range: 0, d: 'Shreds & slows zombies crossing' },
 });
-const PLOT_OPTS = { wall: ['wall', 'spikes', 'tesla'], def: ['turret', 'tesla', 'flamer', 'mortar', 'barracks'], eco: ['goldmine', 'camp', 'barracks'] };
+const PLOT_OPTS = { def: ['turret', 'tesla', 'flamer', 'mortar', 'barracks'], eco: ['goldmine', 'camp', 'barracks'] };
+const TRAPS = ['spikes', 'mines', 'wall']; // placed freely OUTSIDE the walls
+const BASE = { x0: -19, x1: 19, z0: 4, z1: 38, gateW: 5.2 }; // fortified compound (zombies come from -z)
+const insideBase = (x, z) => x > BASE.x0 && x < BASE.x1 && z > BASE.z0 && z < BASE.z1;
+let GATE = null;
+BUILDS.gate = { name: 'Main Gate', ic: '🚪', cost: 110, hp: 1500, r: 2.8, range: 0, d: 'The only way in. Upgrade for durability.' };
 const plots = [], units = []; let HQ = null;
 // The mortar's rig only moves its crank, so the mesh is split by geometry: deck (static), head (yaw on the turntable),
 // tube (pitch on its trunnion). Model space: barrel points +Z, breech ~(0,.30,-.20), muzzle ~(0,.69,.28).
@@ -1384,17 +1401,38 @@ async function buildOutpost() {
   // perimeter: stacked containers on the sides, ruins at the top (zombie side)
   for (let z = -H + 3; z <= H - 3; z += 6.3) { container(-W + 1.3, z, true, 2); container(W - 1.3, z, true, 2); }
   for (let x = -W + 4; x <= W - 4; x += 6.3) container(x, H - 1.3, false, 2);
-  // the field: obstacles that split the horde into lanes
-  for (const [x, z, r, s] of [[-16, -24, 0, 1], [15, -27, 0, 2], [-4, -14, 1, 1], [19, -10, 1, 1], [-20, -6, 0, 1]]) container(x, z, !!r, s);
-  for (const [x, z] of [[-9, -30], [7, -19], [-13, -15], [12, -4], [-2, -6], [22, -20], [-24, -30]]) { barrel(x, z); if (Math.random() < 0.6) barrel(x + 1, z + 0.3); }
-  for (const [x, z] of [[2, -32], [-8, -22], [9, -12]]) crate(x, z, rnd(1.1, 1.4));
+  // ---- the field (outside): obstacles that split the horde into lanes, themed per stage ----
+  for (const [x, z, r, s] of [[-16, -26, 0, 1], [15, -29, 0, 2], [-5, -16, 1, 1], [20, -12, 1, 1], [-21, -8, 0, 1]]) container(x, z, !!r, s);
+  for (const [x, z] of [[-9, -32], [7, -21], [-13, -17], [12, -6], [-3, -7], [22, -22], [-24, -32]]) { barrel(x, z); if (Math.random() < 0.6) barrel(x + 1, z + 0.3); }
+  for (const [x, z] of [[2, -34], [-8, -24], [9, -14]]) crate(x, z, rnd(1.1, 1.4));
+  if (theme === 'street') { for (const [x, z, r] of [[-10, -3, 0.3], [11, -18, 1.4], [-18, -18, 1.6]]) { const L = 4.2, Wd = 1.9; const g = new THREE.Group(); const body = boxMesh(Wd, 0.8, L, new THREE.MeshStandardMaterial({ map: TEX.car(pick(['#c83a3a', '#2f63c8', '#e0e0e0', '#e6b22e'])), roughness: 0.35, metalness: 0.6 })); body.position.y = 0.55; const cab = boxMesh(Wd * 0.88, 0.6, L * 0.5, new THREE.MeshStandardMaterial({ color: 0x1a2230, metalness: 0.8, roughness: 0.2 })); cab.position.set(0, 1.2, -0.2); g.add(body, cab);
+      const rr = Math.round(r / (Math.PI / 2)) * Math.PI / 2; g.rotation.y = rr; g.position.set(x, 0, z); world.add(g); const ax = Math.abs(Math.sin(rr)) > 0.5; addBox(x, z, ax ? L : Wd, ax ? Wd : L, 1.5); ANIMATED.push({ k: 'fire', pos: V3(x, 1.6, z) }); light(0xff7a20, 16, 9, x, 2.5, z); }
+    const bus = await makeProp('s3_shuttle_bus', 9, 0); if (bus) { bus.obj.position.set(4, 0, -27); world.add(bus.obj); addBox(4, -27, bus.sx, bus.sz, bus.sy); ANIMATED.push({ k: 'fire', pos: V3(4, bus.sy, -27) }); light(0xff7a20, 26, 14, 4, 4, -27); } }
+  if (theme === 'lab') { for (const [x, z] of [[-12, -10], [14, -20], [-2, -26]]) { const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 2.4, 18), new THREE.MeshStandardMaterial({ color: 0x40ff70, emissive: 0x23c040, emissiveIntensity: 1.2, transparent: true, opacity: 0.75, roughness: 0.1 })); tank.position.set(x, 1.2, z); world.add(tank); addBox(x, z, 1.7, 1.7, 2.4); ANIMATED.push({ m: tank, k: 'pulse', ph: Math.random() * 6 }); light(0x40ff70, 12, 9, x, 2.6, z); } }
+  // ---- the compound: concrete + sandbag walls, one gate ----
+  const conc = new THREE.MeshStandardMaterial({ map: TEX.wall, color: 0xb8b4aa, roughness: 0.9 }), cap = new THREE.MeshStandardMaterial({ map: TEX.wallTop, roughness: 0.8 }), sbM = new THREE.MeshStandardMaterial({ color: 0xb59a6a, roughness: 1 }), steel = new THREE.MeshStandardMaterial({ color: 0x3a3f46, metalness: 0.8, roughness: 0.35 });
+  const neon = theme === 'street' ? pick([0xff2bd6, 0x2bf0ff]) : theme === 'lab' ? 0x3ab0ff : null;
+  const fortWall = (x0, z0, x1, z1) => { const along = Math.abs(x1 - x0) > Math.abs(z1 - z0), len = along ? Math.abs(x1 - x0) : Math.abs(z1 - z0), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, T = 0.9, Hh = 2.0;
+    const tex = (TEX.concImg || TEX.wall).clone(); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.needsUpdate = true; tex.repeat.set(len / 2.2, 1); const m = new THREE.MeshStandardMaterial({ map: tex, color: 0xd8d4cc, roughness: 0.9 });
+    const w = boxMesh(along ? len : T, Hh, along ? T : len, [m, m, cap, cap, m, m]); w.position.set(cx, Hh / 2, cz); world.add(w);
+    const c = addBox(cx, cz, along ? len : T, along ? T : len, Hh, false); c.baseWall = true;
+    for (let k = 0.6; k < len; k += 0.75) { const sb = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.38, 4, 8).rotateZ(Math.PI / 2), sbM); if (!along) sb.rotation.y = Math.PI / 2; sb.position.set(along ? x0 + Math.sign(x1 - x0) * k : cx, Hh + 0.2, along ? cz : z0 + Math.sign(z1 - z0) * k); sb.castShadow = true; world.add(sb); }
+    for (let k = 0; k <= len; k += 4) { const post = boxMesh(0.3, Hh + 0.7, 0.3, steel); post.position.set(along ? x0 + Math.sign(x1 - x0) * k : cx, (Hh + 0.7) / 2, along ? cz : z0 + Math.sign(z1 - z0) * k); world.add(post); }
+    if (neon) { const strip = glowBox(along ? len : 0.06, 0.08, along ? 0.06 : len, neon, cx + (along ? 0 : (cx < 0 ? 0.47 : -0.47)), 1.6, cz + (along ? -0.47 : 0)); ANIMATED.push({ m: strip, k: 'neon', ph: Math.random() * 9 }); } };
+  const gx = BASE.gateW / 2;
+  fortWall(BASE.x0, BASE.z0, -gx, BASE.z0); fortWall(gx, BASE.z0, BASE.x1, BASE.z0);
+  fortWall(BASE.x0, BASE.z0, BASE.x0, BASE.z1 + 0.5); fortWall(BASE.x1, BASE.z0, BASE.x1, BASE.z1 + 0.5);
+  // corner watchtowers
+  for (const [x, z] of [[BASE.x0, BASE.z0], [BASE.x1, BASE.z0]]) { const tw = boxMesh(1.6, 3.4, 1.6, conc); tw.position.set(x, 1.7, z); world.add(tw); const roof = boxMesh(2, 0.2, 2, steel); roof.position.set(x, 3.5, z); world.add(roof); const sl = light(0xfff2c0, 0, 18, x, 3.2, z - 1); G.spot = G.spot || []; G.spot.push(sl); }
+  // the gate
+  await makeGate(0, BASE.z0);
   // base floor: sandy pad + lamp posts
-  const pad = new THREE.Mesh(new THREE.PlaneGeometry(W * 2 - 6, 30), new THREE.MeshStandardMaterial({ map: TEX.sidewalk, color: 0x9a8f80, roughness: 0.95 })); pad.material.map = TEX.sidewalk.clone(); pad.material.map.needsUpdate = true; pad.material.map.repeat.set(12, 7); pad.rotation.x = -Math.PI / 2; pad.position.set(0, 0.012, 21); pad.receiveShadow = true; world.add(pad);
+  const pad = new THREE.Mesh(new THREE.PlaneGeometry(BASE.x1 - BASE.x0, BASE.z1 - BASE.z0), new THREE.MeshStandardMaterial({ map: TEX.sidewalk, color: 0x9a8f80, roughness: 0.95 })); pad.material.map = TEX.sidewalk.clone(); pad.material.map.needsUpdate = true; pad.material.map.repeat.set(12, 11); pad.rotation.x = -Math.PI / 2; pad.position.set(0, 0.012, (BASE.z0 + BASE.z1) / 2); pad.receiveShadow = true; world.add(pad);
   G.lamps = [];
-  for (const [x, z] of [[-18, 12], [18, 12], [-18, 28], [18, 28], [0, 12]]) { const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4, 8), new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.7 })); pole.position.set(x, 2, z); pole.castShadow = true; world.add(pole);
+  for (const [x, z] of [[-16, 11], [16, 11], [-16, 34], [16, 34], [-4, 17], [4, 17]]) { const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4, 8), new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.7 })); pole.position.set(x, 2, z); pole.castShadow = true; world.add(pole);
     const bulb = glowBox(0.5, 0.18, 0.5, 0xffc070, x, 4, z); const l = light(0xffb860, 0, 16, x, 3.8, z); G.lamps.push({ l, bulb }); addBox(x, z, 0.3, 0.3, 4); }
   // HQ
-  HQ = { pos: V3(0, 0, H - 9), hp: 0, hpMax: 0, r: 3 };
+  HQ = { pos: V3(0, 0, 31.5), hp: 0, hpMax: 0, r: 3 };
   HQ.hpMax = HQ.hp = 5000 * (1 + 0.5 * G.stage) * (1 + 0.1 * hqLv('hp')) * DIFFS[G.diff].dmg ** 0.5;
   const hg = new THREE.Group(); hg.position.copy(HQ.pos); world.add(hg); HQ.g = hg;
   if (await optProp('wv_hq')) { const p = await makeProp('wv_hq', 6.6); if (p) { p.obj.traverse(o => { if (o.isMesh) o.castShadow = true; }); hg.add(p.obj); } }
@@ -1413,14 +1451,42 @@ async function buildOutpost() {
   const hring = new THREE.Mesh(new THREE.RingGeometry(3.6, 4, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x5aff6a, transparent: true, opacity: 0.35, depthWrite: false })); hring.position.set(HQ.pos.x, 0.03, HQ.pos.z); world.add(hring);
   // build plots (glowing circles like Duck Survival)
   const P0 = (x, z, kind) => plots.push({ x, z, kind, t: null });
-  for (let i = 0; i < 7; i++) P0(-24 + i * 8, 2, 'wall');
-  for (const x of [-20, -10, 0, 10, 20]) P0(x, 7, 'def');
-  for (const x of [-15, 15]) P0(x, -5, 'def');
-  for (const x of [-19, -8, 8, 19]) P0(x, 17, 'eco');
-  for (const x of [-12, 12]) P0(x, 25, 'eco');
+  for (const [x, z] of [[-15.5, 8], [-10, 8], [-5.6, 8.6], [5.6, 8.6], [10, 8], [15.5, 8], [-13, 14], [13, 14]]) P0(x, z, 'def'); // flank the gate = kill zone
+  for (const [x, z] of [[-14.5, 20.5], [-7.5, 22], [7.5, 22], [14.5, 20.5], [-14, 29], [14, 29]]) P0(x, z, 'eco');
   const plotTex = ctex(128, 128, (c, w, h) => { c.strokeStyle = '#fff'; c.lineWidth = 6; c.setLineDash([14, 10]); c.beginPath(); c.arc(64, 64, 56, 0, 7); c.stroke(); c.setLineDash([]); c.font = 'bold 54px sans-serif'; c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('+', 64, 66); });
   for (const p of plots) { const col = p.kind === 'wall' ? 0xffc83d : p.kind === 'eco' ? 0x5ad8ff : 0x5aff6a;
     const m = new THREE.Mesh(flatGeo, new THREE.MeshBasicMaterial({ map: plotTex, color: col, transparent: true, opacity: 0.8, depthWrite: false })); m.scale.setScalar(p.kind === 'wall' ? 3 : 2.6); m.position.set(p.x, 0.04, p.z); world.add(m); p.ring = m; }
+}
+async function makeGate(x, z) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); world.add(g); const W = BASE.gateW;
+  const steel = new THREE.MeshStandardMaterial({ color: 0x4a5058, metalness: 0.85, roughness: 0.35 });
+  const stripeTex = ctex(128, 64, (c, w, h) => { c.fillStyle = '#3d434b'; c.fillRect(0, 0, w, h); c.fillStyle = '#ffc83d'; for (let i = -64; i < 160; i += 32) { c.beginPath(); c.moveTo(i, h); c.lineTo(i + 16, h); c.lineTo(i + 48, 0); c.lineTo(i + 32, 0); c.fill(); } c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(0, 0, w, 6); c.fillRect(0, h - 6, w, 6); });
+  const doorM = new THREE.MeshStandardMaterial({ color: 0x5a6168, metalness: 0.8, roughness: 0.4 }), stripeM = new THREE.MeshStandardMaterial({ map: stripeTex, metalness: 0.6, roughness: 0.5 });
+  for (const sx of [-1, 1]) { const post = boxMesh(0.8, 3.0, 1.1, steel); post.position.set(sx * (W / 2 + 0.25), 1.5, 0); g.add(post); }
+  const beam = boxMesh(W + 1.3, 0.45, 1.0, steel); beam.position.y = 3.0; g.add(beam);
+  const doors = []; for (const sx of [-1, 1]) { const d = new THREE.Group(); const plate = boxMesh(W / 2, 2.2, 0.35, [doorM, doorM, doorM, doorM, stripeM, stripeM]); plate.position.y = 1.15; d.add(plate);
+    for (let k = -1; k <= 1; k += 2) { const rib = boxMesh(W / 2 - 0.2, 0.12, 0.45, steel); rib.position.y = 1.15 + k * 0.6; d.add(rib); } d.position.x = sx * W / 4; g.add(d); doors.push({ d, sx }); }
+  const lampM = new THREE.MeshBasicMaterial({ color: 0xff3020 }); const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), lampM); lamp.position.set(0, 3.35, -0.55); g.add(lamp); const ll = new THREE.PointLight(0xff3020, 8, 7, 2); ll.position.set(0, 3.3, -0.9); g.add(ll);
+  const T = { type: 'gate', g, pos: V3(x, 0, z), lvl: 1, hp: 0, hpMax: 0, cd: 0, yaw: 0, drop: 1, land: 1, recoil: 0, shots: 0, r: 2.8, doors, lamp, ll, open: 0, broken: false };
+  T.hpMax = T.hp = BUILDS.gate.hp * (1 + 1.0 * G.stage) * (1 + 0.1 * hqLv('hp'));
+  T.colBox = { x0: x - W / 2, x1: x + W / 2, z0: z - 0.45, z1: z + 0.45, h: 2.2, solid: false, soft: true, gate: true }; T.col = T.colBox; colliders.push(T.colBox); T.closed = true;
+  const bg = new THREE.Mesh(hpBarGeo, new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.7, depthTest: false })); const fg = new THREE.Mesh(hpBarGeo, new THREE.MeshBasicMaterial({ color: 0x5aff6a, depthTest: false }));
+  bg.position.set(0, 3.9, 0.2); fg.position.set(0, 3.91, 0.2); bg.scale.x = 1.3; bg.renderOrder = fg.renderOrder = 10; g.add(bg, fg); T.bar = fg; T.barBg = bg; const lv = new THREE.Mesh(new THREE.CircleGeometry(0.16, 12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffc83d, depthTest: false })); lv.position.set(-0.85, 3.92, 0.2); lv.renderOrder = 11; g.add(lv); T.lvDot = lv;
+  towers.push(T); GATE = T; return T;
+}
+function setGateClosed(T, closed) { if (T.closed === closed) return; T.closed = closed; const i = colliders.indexOf(T.colBox); if (closed && i < 0) colliders.push(T.colBox); if (!closed && i >= 0) colliders.splice(i, 1); FF.dirty = true; sfx('door', 0.4, closed ? 0.8 : 1.1); }
+function breakGate(T) { if (T.broken) return; T.broken = true; T.hp = 0; setGateClosed(T, false); boomFX(T.pos.clone().setY(1), 3); shake(0.7); sfx('explosion', 0.8);
+  for (const o of T.doors) { o.d.visible = false; } spawnDebris('scrap', 'metal', T.pos.clone().setY(1.2), 14, { speed: 7, up: 8, smoke: true }); banner('⚠ THE GATE HAS FALLEN!', 'Zombies are pouring in — defend the HQ!', '#ff4a3a'); sfx('alarm', 0.7); }
+function repairGate(T) { T.broken = false; T.hp = T.hpMax; for (const o of T.doors) o.d.visible = true; setGateClosed(T, true); FX.emit({ pos: T.pos.clone().setY(1.2), tex: 'ring', life: 0.4, size0: 1, size1: 6, color: 0x5aff6a }); sfx('ding', 0.7); toast('🔧 Gate repaired!'); }
+function updateGate(dt) {
+  const T = GATE; if (!T) return;
+  // opens for you (and only you), closes behind you — zombies near it can slip through while it's open
+  const near = P.alive && Math.hypot(P.pos.x - T.pos.x, P.pos.z - T.pos.z) < 3.6 && !T.broken;
+  T.open = clamp(T.open + (near ? dt * 2.2 : -dt * 2.2), 0, 1);
+  if (!T.broken) setGateClosed(T, T.open < 0.35);
+  for (const o of T.doors) o.d.position.x = o.sx * (BASE.gateW / 4 + T.open * (BASE.gateW / 2 - 0.15));
+  const red = T.broken || T.open < 0.05; T.lamp.material.color.set(red ? 0xff3020 : 0x40ff60); T.ll.color.set(red ? 0xff3020 : 0x40ff60); T.ll.intensity = 6 + Math.sin(G.t * (red ? 6 : 2)) * 3;
+  if (T.hitT > 0) { for (const o of T.doors) o.d.position.z = Math.sin(G.t * 60) * 0.06; } else for (const o of T.doors) o.d.position.z = 0;
 }
 function plotAt(x, z) { let best = null, bd = 1.6; for (const p of plots) { const d = Math.hypot(p.x - x, p.z - z); if (d < bd) { bd = d; best = p; } } return best; }
 
@@ -1429,7 +1495,7 @@ const SOLDIER_MODELS = ['bolt', 'jax', 'mei', 'rosa'];
 async function spawnSoldier(bk) {
   const useOwn = await optProp('wv_soldier'); const id = useOwn ? 'wv_soldier' : pick(SOLDIER_MODELS); const g = await loadGLB(id); if (!g || G.state !== 'play') return;
   const c = makeChar(g, useOwn ? 1.5 : 1.45); c.sh.scale.setScalar(1.1); world.add(c.root);
-  const k = bk.units.length, n = soldierCount(bk); const fx = clamp(bk.pos.x * 0.9, -21, 21) + (k - (n - 1) / 2) * 1.8; const post = V3(fx + rnd(-0.2, 0.2), 0, 4.2 + (k % 2) * 1.0); // rally behind the wall line
+  const k = bk.units.length, n = soldierCount(bk); const fx = clamp(bk.pos.x * 0.9, -21, 21) + (k - (n - 1) / 2) * 1.8; const fxx = Math.abs(fx) < BASE.gateW / 2 + 0.8 ? Math.sign(fx || 1) * (BASE.gateW / 2 + 0.9) : fx; const post = V3(fxx + rnd(-0.2, 0.2), 0, BASE.z0 + 1.6 + (k % 2) * 1.1); // rally behind the front wall, clear of the gateway
   const hpMax = 160 * (1 + 0.35 * (bk.lvl - 1)) * (1 + 0.8 * G.stage) * (1 + 0.1 * hqLv('hp'));
   const u = { c, pos: V3(bk.pos.x, 0, bk.pos.z + 0.8), post, yaw: Math.PI, hp: hpMax, hpMax, alive: true, cd: rnd(0, 0.3), ph: 0, shotT: -9, bk, vel: V3(), r: 0.4, mag: 24, reloadT: 0, kneel: 0, nadeT: rnd(6, 12), throwT: 0, look: 0 };
   u.gunPivot = new THREE.Group(); u.gunPivot.rotation.order = 'YXZ'; c.holder.add(u.gunPivot);
@@ -1483,9 +1549,10 @@ function hurtUnit(u, dmg) { if (!u.alive) return; u.hp -= dmg; u.hitT = 0.15; FX
 // ---------- zombie targeting in base mode ----------
 const _bt = { x: 0, z: 0, kind: 'p', u: null };
 function baseTarget(z) {
-  let best = null, bd = 7.5;
-  if (P.alive) { const d = Math.hypot(P.pos.x - z.pos.x, P.pos.z - z.pos.z); if (d < bd) { bd = d; best = P; } }
-  for (const u of units) { if (!u.alive) continue; const d = Math.hypot(u.pos.x - z.pos.x, u.pos.z - z.pos.z); if (d < bd) { bd = d; best = u; } }
+  let best = null, bd = insideBase(P.pos.x, P.pos.z) ? 7.5 : 11;
+  const zin = insideBase(z.pos.x, z.pos.z), reach = q => insideBase(q.x, q.z) === zin;
+  if (P.alive && reach(P.pos)) { const d = Math.hypot(P.pos.x - z.pos.x, P.pos.z - z.pos.z); if (d < bd) { bd = d; best = P; } }
+  for (const u of units) { if (!u.alive || !reach(u.pos)) continue; const d = Math.hypot(u.pos.x - z.pos.x, u.pos.z - z.pos.z); if (d < bd) { bd = d; best = u; } }
   if (best && (bd < 2.5 || segBlocked(z.pos.x, z.pos.z, best.pos.x, best.pos.z) >= 1)) { _bt.x = best.pos.x; _bt.z = best.pos.z; _bt.kind = best === P ? 'p' : 'u'; _bt.u = best; return _bt; }
   const c = HQ.col; _bt.x = clamp(z.pos.x, c.x0, c.x1); _bt.z = clamp(z.pos.z, c.z0, c.z1); _bt.kind = 'hq'; _bt.u = null; return _bt;
 }
@@ -1502,8 +1569,12 @@ function startDay(first) {
   // morning income: coins fly from each economy building to the hero
   let total = 0; if (!first) { for (const t of towers) { const g = income(t); if (g) { total += g; const n = Math.min(10, Math.ceil(g / 10)); for (let k = 0; k < n; k++) dropCoin(t.pos.x + rnd(-1, 1), t.pos.z + rnd(-1, 1), g / n); } }
     const base = 40 + 10 * G.wave; total += base; for (let k = 0; k < 4; k++) dropCoin(HQ.pos.x + rnd(-2, 2), HQ.pos.z - 3, base / 4); G.magnetAll = 4;
-    HQ.hp = Math.min(HQ.hpMax, HQ.hp + HQ.hpMax * 0.15); for (const t of towers) if (!t.temp && t.hpMax) t.hp = Math.min(t.hpMax, t.hp + t.hpMax * 0.25); }
-  banner(first ? '☀ DAY 1 — BUILD YOUR BASE' : `☀ DAY ${G.dayN}`, first ? 'Walk onto a glowing circle to build. Gold is tight — economy first!' : `+${Math.round(total)} gold · base repaired 15%`, '#ffd23a');
+    HQ.hp = Math.min(HQ.hpMax, HQ.hp + HQ.hpMax * 0.15); for (const t of towers) if (!t.temp && t.hpMax && !t.broken) t.hp = Math.min(t.hpMax, t.hp + t.hpMax * 0.25); }
+  if (GATE && !GATE.broken) GATE.hp = GATE.hpMax; // engineers patch the dents overnight
+  if (!first) { const sx = rnd(-15, 15), sz = rnd(-24, -8); later(1.5, () => { dropCrate([sx, sz]); toast('📦 Supply drop landed OUTSIDE the gate — go grab it!'); }); }
+  const nn = G.wave + 1, cnt = Math.round(24 + nn * 9 + nn * nn * 2.4 + G.stage * (20 + nn * 4)), st = STAGES[G.stage]; const spec = [...new Set(st.pool.filter(p => (p[2] || 1) <= nn).map(p => ZDEF[p[0]].ranged ? '🤮 spitters' : ZDEF[p[0]].leap ? '🐾 leapers' : ZDEF[p[0]].burst ? '💥 bloaters' : ZDEF[p[0]].armor ? '🛡 armored' : null).filter(Boolean))];
+  later(3.2, () => { if (G.phase === 'day') toast(`🔭 Night ${nn}: ~${cnt} zombies${spec.length ? ' · ' + spec.join(' · ') : ''}${nn === 4 ? ' · ELITES' : nn === NIGHTS ? ' · ☠ BOSS' : ''}`); });
+  banner(first ? '☀ DAY 1 — BUILD YOUR BASE' : `☀ DAY ${G.dayN}`, first ? 'Build inside the walls. Walk to the gate to go out — it closes behind you.' : `+${Math.round(total)} gold · base repaired 15%`, '#ffd23a');
   $('nightBtn').classList.remove('hide'); $('nightBtn').innerHTML = (G.wave + 1 >= NIGHTS ? '☠ START FINAL NIGHT' : `🌙 START NIGHT ${G.wave + 1}`);
 }
 function startNight() {
@@ -1514,6 +1585,7 @@ function updateDayNight(dt) {
   hemi.intensity = lerp(0.28, 1.05, k); hemi.color.setRGB(lerp(0.55, 1, k), lerp(0.62, 0.93, k), lerp(1, 0.82, k)); hemi.groundColor.setRGB(lerp(0.08, 0.3, k), lerp(0.08, 0.22, k), lerp(0.14, 0.15, k));
   sun.intensity = lerp(0.35, 2.1, k); renderer.toneMappingExposure = lerp(0.85, 0.95, k); sun.color.setRGB(lerp(0.6, 1, k), lerp(0.7, 0.82, k), lerp(1, 0.6, k));
   scene.background.setRGB(lerp(0.05, 0.25, k), lerp(0.05, 0.2, k), lerp(0.1, 0.16, k)); scene.fog.color.copy(scene.background);
+  for (const sl of G.spot || []) sl.intensity = (1 - k) * 60;
   for (const L of G.lamps || []) { L.l.intensity = (1 - k) * 28; L.bulb.material.emissiveIntensity = 0.3 + (1 - k) * 2.5; }
   for (const p of plots) if (p.ring) { p.ring.visible = !p.t; p.ring.material.opacity = (0.45 + 0.4 * Math.sin(G.t * 3 + p.x)) * (0.5 + 0.5 * k); }
 }
@@ -1685,7 +1757,7 @@ function update(dt) {
   separate();
   for (const z of zombies) animZombie(z, dt);
   director(dt);
-  updateBullets(dt); updateEnemyShots(dt); updateHazards(dt); updateDrops(dt); updateBarrels(dt); updateDebris(dt); updateWaves(dt); updateMelee(dt); updateSkills(dt); updateLobs(dt); updateTowers(dt); updateCollapses(dt); if (isBase()) { updateUnits(dt); updateBaseTowers(dt); updatePlots(); updateDayNight(dt); if (HQ && HQ.hitT > 0) { HQ.hitT -= dt; HQ.g.position.x = HQ.pos.x + Math.sin(G.t * 60) * 0.05; } } updateUpgradePrompt();
+  updateBullets(dt); updateEnemyShots(dt); updateHazards(dt); updateDrops(dt); updateBarrels(dt); updateDebris(dt); updateWaves(dt); updateMelee(dt); updateSkills(dt); updateLobs(dt); updateTowers(dt); updateCollapses(dt); if (isBase()) { updateGate(dt); updateUnits(dt); updateBaseTowers(dt); updatePlots(); updateDayNight(dt); if (HQ && HQ.hitT > 0) { HQ.hitT -= dt; HQ.g.position.x = HQ.pos.x + Math.sin(G.t * 60) * 0.05; } } updateUpgradePrompt();
   for (let i = tracers.length - 1; i >= 0; i--) { tracers[i].t -= dt; if (tracers[i].t <= 0) { world.remove(tracers[i].m); tracers.splice(i, 1); } }
   for (let i = flashes.length - 1; i >= 0; i--) { const f = flashes[i]; f.t -= dt; f.l.intensity = Math.max(0, f.t / 0.35) * 80; if (f.t <= 0) { world.remove(f.l); flashes.splice(i, 1); } }
   for (const a of ANIMATED) { if (a.k === 'flag') { a.m.rotation.y = Math.sin(G.t * 3 + a.m.id) * 0.3; continue; } if (a.k === 'pulse') a.m.material.emissiveIntensity = 1 + Math.sin(G.t * 2 + a.ph) * 0.4; else if (a.k === 'flicker') a.m.intensity = Math.random() < 0.04 ? 2 : 30; else if (a.k === 'neon') a.m.material.emissiveIntensity = Math.sin(G.t * 1.3 + a.ph) > -0.85 ? 2.4 : 0.2; else if (a.k === 'fire' && a.pos.distanceTo(P.pos) < 26) { if (Math.random() < 0.5) FX.flame(a.pos.clone().add(V3(rnd(-.4, .4), 0, rnd(-.4, .4))), 1.2, 3); if (Math.random() < 0.05) FX.smokePuff(a.pos.clone().setY(a.pos.y + 1.5), 1); } }
@@ -1719,7 +1791,7 @@ function animPlayer(dt) {
 // ============================================================
 //  RUN FLOW
 // ============================================================
-function clearWorld() { if (G.placing) cancelPlace(); plots.length = 0; units.length = 0; HQ = null; G.lamps = []; curPlot = null; cardsFor = null; G.phase = 'night'; $('nightBtn') && $('nightBtn').classList.add('hide'); $('baseCards') && $('baseCards').classList.add('hide'); $('buildBar') && $('buildBar').classList.add('hide');
+function clearWorld() { if (G.placing) cancelPlace(); plots.length = 0; units.length = 0; HQ = null; GATE = null; G.spot = []; G.lamps = []; curPlot = null; cardsFor = null; G.phase = 'night'; $('nightBtn') && $('nightBtn').classList.add('hide'); $('baseCards') && $('baseCards').classList.add('hide'); $('buildBar') && $('buildBar').classList.add('hide');
   world.clear(); colliders.length = 0; zombies.length = 0; bullets.length = 0; drops.length = 0; hazards.length = 0; barrels.length = 0; enemyShots.length = 0; mines.length = 0; tracers.length = 0; timers.length = 0; spawnQ.length = 0; ANIMATED.length = 0; lobs.length = 0; towers.length = 0; drones.length = 0; bladeObjs.length = 0; flashes.length = 0; debris.length = 0; waves.length = 0; collapses.length = 0;
   FX.clearFX(); dnLive.forEach(d => { d.el.style.display = 'none'; dnPool.push(d.el); }); dnLive.length = 0; G.bossZ = null; $('bossBarW').style.display = 'none';
 }
@@ -1736,14 +1808,14 @@ async function startRun(stageIdx) {
   await Promise.all(all);
   if (isBase()) { await buildOutpost(); hemi.color.set(0xffffff); } else if (st.id === 'yard') await buildYard(); else if (st.id === 'lab') await buildLab(); else await buildStreet();
   $('lbar').style.width = '100%';
-  buildGrid(); await spawnPlayer(); FF.cx = -1; if (isBase()) { P.pos.set(HQ.pos.x, 0, HQ.pos.z - 5.5); P.yaw = Math.PI; P.coins = 160 + 40 * G.stage; P.kits = {}; } updateFlow();
+  buildGrid(); await spawnPlayer(); FF.cx = -1; if (isBase()) { P.pos.set(HQ.pos.x, 0, HQ.pos.z - 6); P.yaw = Math.PI; P.coins = 160 + 90 * G.stage; P.kits = {}; } updateFlow();
   $('ultIc').textContent = P.hero.ultIc;
   renderSkillRow(); updateBuildBadge();
   // warm up shaders
   renderer.compile(scene, camera);
   showLoading(false); $('menu').classList.add('hide'); $('hud').classList.remove('hide'); $('hint').classList.remove('hide');
   G.state = 'play'; startAmbience(); G.camT = null; CAM_WIDE = isBase(); resize();
-  $('hqBarW').classList.toggle('hide', !isBase()); $('buildBtn').classList.toggle('hide', isBase()); $('nightBtn').classList.add('hide'); $('baseCards').classList.add('hide');
+  $('hqBarW').classList.toggle('hide', !isBase()); $('buildBtn').classList.remove('hide'); $('buildBtn').querySelector('.lbl').textContent = isBase() ? 'TRAPS' : 'BUILD'; $('nightBtn').classList.add('hide'); $('baseCards').classList.add('hide');
   if (isBase()) { G.waveDone = true; G.waveTotal = 0; G.waveSpawned = 0; G.waveKilled = 0; G.waveNeedSpecial = 0; G.waveSpecialKilled = 0; $('hint').textContent = 'Drag to move · walk onto a glowing circle to build'; later(0.6, () => startDay(true)); }
   else { $('hint').textContent = 'Drag anywhere to move — you shoot automatically!'; later(1.2, () => startWave(1)); }
 }
@@ -1847,5 +1919,5 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => { initAudio(); 
   let n = 0; await Promise.all(pre.map(id => loadGLB(id).then(() => { n++; $('lbar').style.width = (n / pre.length * 100) + '%'; })));
   showLoading(false); toMenu(); tick();
   // debug hook for automated tests
-  window.__waves = { G, get P() { return P; }, zombies, startRun, SAVE, applySkill, camera, renderer, scene, update, banner, dropCrate, useUlt, hitBarrel, barrels, turrets, towers, debris, plots, units, get HQ(){return HQ}, startNight, buildOnPlot, get curPlot(){return curPlot}, placeTower, startPlacing, confirmPlace, input, useNade, hazards, MAP: () => MAP, moveGhost, upgradeNear, get nearT(){return nearT}, set __b(v){this._b=v}, get __b(){return this._b} };
+  window.__waves = { G, get P() { return P; }, zombies, startRun, SAVE, applySkill, camera, renderer, scene, update, banner, dropCrate, useUlt, hitBarrel, barrels, turrets, towers, debris, plots, units, get GATE(){return GATE}, insideBase, get HQ(){return HQ}, startNight, buildOnPlot, get curPlot(){return curPlot}, placeTower, startPlacing, confirmPlace, input, useNade, hazards, MAP: () => MAP, moveGhost, upgradeNear, get nearT(){return nearT}, set __b(v){this._b=v}, get __b(){return this._b} };
 })();

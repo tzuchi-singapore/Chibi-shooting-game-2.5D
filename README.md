@@ -18,3 +18,10 @@ A top-down 2.5D chibi zombie wave shooter for phone (portrait, one thumb) and PC
 Characters, zombies and weapons are the Tripo models from [Dead Cute: Last Stand](https://tzuchi-singapore.github.io/Shooting-Game/). Art by Higgsfield. Built with three.js — plain ES modules, no build step.
 
 Optional 3D props: drop `wv_barrel.glb`, `wv_crate.glb`, `wv_drone.glb`, `wv_turret.glb` into `assets/models/` and the game uses them in place of the built-in stand-ins.
+
+## Fortified base (Base Defense)
+- Your base is a walled compound with ONE gate. Build turrets, mortars, barracks, gold mines and camps only inside the walls.
+- The gate opens when you walk up to it and closes behind you. Go out to fight, grab supply drops and lay traps (🛠 TRAPS: spikes, mines, barricades — outside only).
+- The gate has its own HP and can be upgraded (+durability) or repaired after it falls. Once broken, zombies pour in and attack the HQ and your buildings.
+- Leapers vault the walls; from night 3 some zombies climb over too.
+- Optional `assets/models/wv_gate.glb` (rigged doors) can replace the built-in gate.

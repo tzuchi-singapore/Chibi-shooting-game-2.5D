@@ -1,0 +1,15 @@
+# Dead Cute: Zombie Waves
+
+A top-down 2.5D chibi zombie wave shooter for phone (portrait, one thumb) and PC.
+
+**Play:** https://tzuchi-singapore.github.io/Chibi-shooting-game-2.5D/
+
+- Drag anywhere to move (WASD on PC). Your hero auto-aims with a laser sight and fires. Shoot red barrels to blow up crowds.
+- 3 stages × 10 waves: Container Yard (boss: Juggernaut), Bio Lab (boss: Abomination), Neon Street (double boss). Elite Rammer on wave 5.
+- Level up mid-run and pick power-ups: drones, saw blades, molotov rain, tesla coil, mines, split shot, piercing, explosive/cryo rounds…
+- Supply drops after each wave swap your gun. Each hero has an ultimate (Inferno Ring, Healing Shockwave, Sentry Turret, Bullet Storm) plus a grenade (Space / E on PC).
+- Coins carry over: unlock heroes and guns, and upgrade your HQ. Progress is saved on the device.
+
+Characters, zombies and weapons are the Tripo models from [Dead Cute: Last Stand](https://tzuchi-singapore.github.io/Shooting-Game/). Art by Higgsfield. Built with three.js — plain ES modules, no build step.
+
+Optional 3D props: drop `wv_barrel.glb`, `wv_crate.glb`, `wv_drone.glb`, `wv_turret.glb` into `assets/models/` and the game uses them in place of the built-in stand-ins.

@@ -621,12 +621,12 @@ async function spawnZombie(type, x, z, opts = {}) {
   const d = ZDEF[type]; const g = await loadGLB(type); if (!g || G.state === 'menu') return null;
   const c = makeChar(g, d.h * 1.18); c.sh.scale.setScalar(d.r * 3.2); c.root.position.set(x, 0, z); world.add(c.root);
   const st = STAGES[G.stage], D = DIFFS[G.diff]; const wmul = Math.pow(1.12, G.wave - 1) * (1 + 0.02 * G.wave);
-  let hp = d.hp * st.hpMul * D.hp * (d.boss || d.elite ? 1 + 0.12 * G.wave : wmul) * (opts.hpMul || 1) * (isBase() ? Math.pow(1.1, G.wave - 1) * (1 + 0.45 * G.stage) : 1);
+  let hp = d.hp * st.hpMul * D.hp * (d.boss || d.elite ? 1 + 0.12 * G.wave : wmul) * (opts.hpMul || 1) * (isBase() ? 1.15 * Math.pow(1.25, G.wave - 1) * (1 + 0.55 * G.stage) : 1);
   const zz = { id: ++zid, type, d, c, pos: V3(x, 0, z), vel: V3(), hp, hpMax: hp, alive: true, yaw: 0, atkT: 0, atkCd: 0, slow: 0, burn: 0, hitT: 0, ph: Math.random() * 6, seed: Math.random() * 10,
-    dmg: d.dmg * (1 + 0.07 * G.wave) * (1 + 0.55 * G.stage) * D.dmg, spd: d.spd * rnd(0.9, 1.12) * (1 + 0.04 * G.stage + 0.015 * G.wave) * (D.evolved ? 1.08 : 1), ab: { t: rnd(2, 4), state: null }, rise: 0.6, armor: d.armor || 0 };
+    dmg: d.dmg * (1 + 0.07 * G.wave) * (1 + 0.55 * G.stage) * D.dmg, spd: d.spd * rnd(0.9, 1.12) * (1 + 0.04 * G.stage + 0.015 * G.wave) * (D.evolved ? 1.08 : 1) * (isBase() ? 1.12 : 1), ab: { t: rnd(2, 4), state: null }, rise: 0.6, armor: d.armor || 0 };
   if (opts.small) { zz.hp = zz.hpMax = hp * 0.35; zz.spd *= 1.5; c.root.scale.setScalar(0.7); }
   // elite affix roll (not on bosses / minions)
-  const ach = 0.02 + (isBase() ? 0.022 : 0.013) * G.wave + 0.05 * G.stage + D.elite + (opts.forceAffix ? 1 : 0);
+  const ach = 0.02 + (isBase() ? 0.036 : 0.013) * G.wave + 0.05 * G.stage + D.elite + (opts.forceAffix ? 1 : 0);
   if (!d.boss && !d.elite && !opts.small && Math.random() < ach) applyAffix(zz, opts.affix || pick(Object.keys(AFFIX)));
   if (d.boss || d.elite) { zz.bar = true; setBoss(zz); }
   zombies.push(zz); return zz;
@@ -648,7 +648,7 @@ function zombieAI(z, dt) {
   if (z.rise > 0) { z.rise -= dt; return; }
   if (z.climb > 0) { z.climb -= dt; const k = 1 - Math.max(0, z.climb) / 1.5; z.pos.z = z.cz0 + (z.cz1 - z.cz0) * k; z.c.holder.position.y = Math.sin(k * Math.PI) * 2.7; z.vel.set(0, 0, 0); z.yaw = 0; if (z.climb <= 0) { z.c.holder.position.y = 0; FX.emit({ pos: z.pos.clone().setY(0.2), tex: 'smoke', life: 0.5, size0: 0.6, size1: 1.6, color: 0x998877 }); } return; }
   if (isBase() && !d.boss && z.pos.z < BASE.z0 && z.pos.z > BASE.z0 - 1.9 && Math.abs(z.pos.x) > BASE.gateW / 2 + 0.7 && z.pos.x > BASE.x0 + 0.6 && z.pos.x < BASE.x1 - 0.6) { // pressed against the wall: leapers vault it, some others climb over
-    z.wallT = (z.wallT || 0) + dt; const lim = d.leap ? 1.2 : (G.wave >= 3 && z.id % 4 === 0) ? 7 : 1e9;
+    z.wallT = (z.wallT || 0) + dt; const lim = d.leap ? 1.2 : (G.wave >= 2 && z.id % 3 === 0) ? 6 : 1e9;
     if (z.wallT > lim) { z.climb = 1.5; z.cz0 = z.pos.z; z.cz1 = BASE.z0 + 1.3; z.wallT = 0; sfx('screech', 0.3); }
   } else z.wallT = 0;
   let spd = z.spd * (1 - z.slow); z.slow = Math.max(0, z.slow - dt * 0.4);
@@ -695,7 +695,7 @@ function zombieAI(z, dt) {
   // towers & barricades close by get smashed (bosses and rammers wreck them faster)
   if (!z.tgtT || z.tgtT.hp <= 0 || !towers.includes(z.tgtT) || (z.tgtT.type === 'gate' && !z.tgtT.closed)) { z.tgtT = null; for (const t of towers) { if (t.temp || t.drop < 1 || (t.type === 'gate' && (t.broken || !t.closed))) continue; const c = t.col; const cx = clamp(z.pos.x, c.x0, c.x1), cz = clamp(z.pos.z, c.z0, c.z1); if (Math.hypot(z.pos.x - cx, z.pos.z - cz) < d.r + 0.55 && dist > 1.6) { z.tgtT = t; break; } } }
   if (z.tgtT) { spd = 0; const c = z.tgtT.col; z.yaw = Math.atan2(clamp(z.pos.x, c.x0, c.x1) - z.pos.x, clamp(z.pos.z, c.z0, c.z1) - z.pos.z) || z.yaw; if (z.atkCd <= 0) { z.atkCd = d.boss ? 1.2 : 1.0; z.atkT = 0.01; z.hitT0 = true; }
-    if (z.atkT > 0.5 && z.hitT0) { z.hitT0 = false; damageTower(z.tgtT, z.dmg * (d.boss || d.elite ? 3 : 1.4)); } }
+    if (z.atkT > 0.5 && z.hitT0) { z.hitT0 = false; damageTower(z.tgtT, z.dmg * (d.boss || d.elite ? 3.5 : isBase() ? 1.9 : 1.4)); } }
   else if (dist < d.r + 0.75 && (los || dist < d.r + 0.3)) { spd = 0; if (z.atkCd <= 0) { z.atkCd = d.boss ? 1.4 : 1.0; z.atkT = 0.01; } }
   if (z.atkT > 0) { z.atkT += dt * 2.4; if (z.atkT > 0.5 && !z.hitDone && dist < d.r + 1.0 && los) { z.hitDone = true; if (BT) hitBaseTarget(z, BT, z.dmg); else hurtPlayer(z.dmg, z); } if (z.atkT >= 1) { z.atkT = 0; z.hitDone = false; } }
   // ---- steering ----
@@ -748,17 +748,18 @@ function spawnPoint() {
 function startWave(n) {
   G.wave = n; const st = STAGES[G.stage];
   const elite = n === (isBase() ? 4 : 5), boss = n === G.maxWave;
-  G.waveTotal = Math.round((isBase() ? 24 + n * 9 + n * n * 2.4 + G.stage * (20 + n * 4) : 22 + n * 9 + G.stage * 10) * (G.diff ? 1.15 : 1)); G.waveSpawned = 0; G.waveKilled = 0; G.spawnT = 0.5;
+  G.waveTotal = Math.round((isBase() ? 36 + n * 13 + n * n * 3.4 + G.stage * (28 + n * 5) : 22 + n * 9 + G.stage * 10) * (G.diff ? 1.15 : 1)); G.waveSpawned = 0; G.waveKilled = 0; G.spawnT = 0.5;
   G.waveSpecial = boss ? st.boss.slice() : elite ? st.elite.slice() : [];
+  if (isBase() && !boss) { if (n === 2 || n === 6) G.waveSpecial.push(st.elite[0]); if (n >= 5) G.waveSpecial.push(st.elite[0]); if (n === 7) G.waveSpecial.push(st.boss[0]); } // brutes most nights, a boss preview on night 7
   G.waveSpecialKilled = 0; G.waveNeedSpecial = G.waveSpecial.length;
   banner(boss ? (isBase() ? '☠ BOSS INCOMING!' : '⚠ BOSS WAVE ⚠') : elite ? (isBase() ? `🌙 NIGHT ${n} — ELITES` : 'ELITE WAVE') : isBase() ? `🌙 NIGHT ${n}` : `WAVE ${n}`, boss ? 'Survive the horde and take it down!' : elite ? 'Something big is coming…' : '', boss ? '#ff5a3a' : elite ? '#ffc83d' : '#7dff4a');
   sfx(boss || elite ? 'roar_long' : 'horde', 0.5); setTension(boss ? 1 : elite ? 0.7 : 0.35);
   if (G.waveSpecial.length) setTimeout(() => { if (G.state !== 'play') return; for (const t of G.waveSpecial) { const [x, z] = spawnPoint(); queueSpawn(t, x, z, { special: true }); for (let k = 0; k < 2 + G.stage; k++) queueSpawn(pick(st.pool)[0], x + rnd(-3, 3), z + rnd(-3, 3), { forceAffix: true }); } }, 2500);
 }
 function director(dt) {
-  G.spawnT -= dt; const alive = zombies.filter(z => z.alive).length; const cap = isBase() ? (TOUCH ? 60 : 80) : TOUCH ? 45 : 60;
+  G.spawnT -= dt; const alive = zombies.filter(z => z.alive).length; const cap = isBase() ? (TOUCH ? 75 : 100) : TOUCH ? 45 : 60;
   if (G.spawnT <= 0 && G.waveSpawned < G.waveTotal && alive < cap) {
-    G.spawnT = isBase() ? Math.max(0.07, 0.5 - G.wave * 0.05 - G.stage * 0.04) : Math.max(0.1, 0.55 - G.wave * 0.04 - G.stage * 0.05);
+    G.spawnT = isBase() ? Math.max(0.06, 0.4 - G.wave * 0.045 - G.stage * 0.04) : Math.max(0.1, 0.55 - G.wave * 0.04 - G.stage * 0.05);
     const st = STAGES[G.stage]; const pool = st.pool.filter(p => (p[2] || 1) <= G.wave);
     const burst = Math.random() < 0.3 + G.wave * 0.02 ? 3 + ((Math.random() * (2 + G.stage)) | 0) : 1; const [x, z] = spawnPoint();
     for (let i = 0; i < burst && G.waveSpawned < G.waveTotal; i++) {
@@ -1219,7 +1220,7 @@ async function placeTower(type, x, z, o = {}) {
 }
 function placeMine(x, z, lvl) { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.3, 0.12, 12), new THREE.MeshStandardMaterial({ color: 0x3a3a2a, emissive: 0xff2020, emissiveIntensity: 0.6 })); m.position.set(x, 0.06, z); world.add(m);
   mines.push({ pos: V3(x, 0, z), m, t: 0, dmg: 90 * (1 + 0.8 * G.stage) * (1 + 0.05 * G.wave), R: 3, perm: true }); }
-function damageTower(T, dmg) { if (T.hp <= 0 || T.temp || !T.hpMax) return; if (T.type === 'gate') { if (T.broken || !T.closed) return; dmg *= 0.75; } T.hp -= dmg; T.hitT = 0.2; if (Math.random() < 0.4) FX.sparks(T.pos.clone().setY(1), null, 3); if (T.hp <= 0) { if (T.type === 'gate') breakGate(T); else destroyTower(T); } }
+function damageTower(T, dmg) { if (T.hp <= 0 || T.temp || !T.hpMax) return; if (T.type === 'gate') { if (T.broken || !T.closed) return; } T.hp -= dmg; T.hitT = 0.2; if (Math.random() < 0.4) FX.sparks(T.pos.clone().setY(1), null, 3); if (T.hp <= 0) { if (T.type === 'gate') breakGate(T); else destroyTower(T); } }
 function destroyTower(T) {
   if (T.collapse !== undefined) return; const ci = colliders.indexOf(T.col); if (ci >= 0) colliders.splice(ci, 1); FF.dirty = true; if (T.plot) T.plot.t = null;
   if (T.bar) { T.bar.visible = T.barBg.visible = T.lvDot.visible = false; }

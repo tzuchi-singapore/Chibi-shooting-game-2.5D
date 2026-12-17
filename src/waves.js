@@ -1457,21 +1457,47 @@ async function buildOutpost() {
   for (const p of plots) { const col = p.kind === 'wall' ? 0xffc83d : p.kind === 'eco' ? 0x5ad8ff : 0x5aff6a;
     const m = new THREE.Mesh(flatGeo, new THREE.MeshBasicMaterial({ map: plotTex, color: col, transparent: true, opacity: 0.8, depthWrite: false })); m.scale.setScalar(p.kind === 'wall' ? 3 : 2.6); m.position.set(p.x, 0.04, p.z); world.add(m); p.ring = m; }
 }
+// Tripo gate: the auto-rig didn't separate the leaves, so split the mesh by triangle into frame + left/right door leaves
+let GATE_SPLIT = null;
+async function gateSplit() {
+  if (GATE_SPLIT) return GATE_SPLIT; if (!(await optProp('wv_gate'))) return null; const g = await loadGLB('wv_gate'); if (!g) return null;
+  let src = null; g.scene.updateMatrixWorld(true); g.scene.traverse(o => { if (o.isMesh && !src) src = o; }); if (!src) return null;
+  const geo = src.geometry.index ? src.geometry.toNonIndexed() : src.geometry; const pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
+  const m = src.matrixWorld, nm = new THREE.Matrix3().getNormalMatrix(m), v = V3(), cx0 = (g.box.min.x + g.box.max.x) / 2, N = pos.count;
+  const Pa = new Float32Array(N * 3), Na = new Float32Array(N * 3), Ua = uv ? new Float32Array(N * 2) : null;
+  for (let i = 0; i < N; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(m); Pa[i * 3] = v.x - cx0; Pa[i * 3 + 1] = v.y - g.box.min.y; Pa[i * 3 + 2] = v.z;
+    if (nor) { v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize(); Na[i * 3] = v.x; Na[i * 3 + 1] = v.y; Na[i * 3 + 2] = v.z; } if (Ua) { Ua[i * 2] = uv.getX(i); Ua[i * 2 + 1] = uv.getY(i); } }
+  const W = g.box.max.x - g.box.min.x, sc = 1 / W; // normalise to width 1
+  const parts = [[], [], []];
+  for (let t = 0; t < N; t += 3) { const cx = (Pa[t * 3] + Pa[t * 3 + 3] + Pa[t * 3 + 6]) / 3 * sc, cy = (Pa[t * 3 + 1] + Pa[t * 3 + 4] + Pa[t * 3 + 7]) / 3 * sc, cz = (Pa[t * 3 + 2] + Pa[t * 3 + 5] + Pa[t * 3 + 8]) / 3 * sc;
+    const door = Math.abs(cx) < 0.272 && cy < 0.505 && cy > 0.012 && cz < 0.07 && cz > -0.09; parts[door ? (cx < 0 ? 1 : 2) : 0].push(t); }
+  const build = list => { const gg = new THREE.BufferGeometry(), n = list.length * 3, p = new Float32Array(n * 3), nn = new Float32Array(n * 3), u = Ua ? new Float32Array(n * 2) : null; let k = 0;
+    for (const t of list) for (let j = 0; j < 3; j++, k++) { for (let c = 0; c < 3; c++) { p[k * 3 + c] = Pa[(t + j) * 3 + c] * sc; nn[k * 3 + c] = Na[(t + j) * 3 + c]; } if (u) { u[k * 2] = Ua[(t + j) * 2]; u[k * 2 + 1] = Ua[(t + j) * 2 + 1]; } }
+    gg.setAttribute('position', new THREE.BufferAttribute(p, 3)); gg.setAttribute('normal', new THREE.BufferAttribute(nn, 3)); if (u) gg.setAttribute('uv', new THREE.BufferAttribute(u, 2)); gg.computeBoundingSphere(); return gg; };
+  return GATE_SPLIT = { frame: build(parts[0]), left: build(parts[1]), right: build(parts[2]), mat: src.material, h: (g.box.max.y - g.box.min.y) * sc };
+}
 async function makeGate(x, z) {
   const g = new THREE.Group(); g.position.set(x, 0, z); world.add(g); const W = BASE.gateW;
   const steel = new THREE.MeshStandardMaterial({ color: 0x4a5058, metalness: 0.85, roughness: 0.35 });
   const stripeTex = ctex(128, 64, (c, w, h) => { c.fillStyle = '#3d434b'; c.fillRect(0, 0, w, h); c.fillStyle = '#ffc83d'; for (let i = -64; i < 160; i += 32) { c.beginPath(); c.moveTo(i, h); c.lineTo(i + 16, h); c.lineTo(i + 48, 0); c.lineTo(i + 32, 0); c.fill(); } c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(0, 0, w, 6); c.fillRect(0, h - 6, w, 6); });
   const doorM = new THREE.MeshStandardMaterial({ color: 0x5a6168, metalness: 0.8, roughness: 0.4 }), stripeM = new THREE.MeshStandardMaterial({ map: stripeTex, metalness: 0.6, roughness: 0.5 });
+  const GS = await gateSplit(), doors = []; let topY = 3.35;
+  if (GS) { // the real Tripo gate: frame stays, two leaves slide sideways behind the posts
+    const S = 8.6, gm = new THREE.Group(); gm.scale.setScalar(S); gm.rotation.y = Math.PI; g.add(gm); // front (sandbags, rails) faces the horde
+    const fr = new THREE.Mesh(GS.frame, GS.mat); fr.castShadow = true; fr.receiveShadow = true; gm.add(fr);
+    for (const [geo, sx] of [[GS.left, -1], [GS.right, 1]]) { const d = new THREE.Group(), mm = new THREE.Mesh(geo, GS.mat); mm.castShadow = true; d.add(mm); gm.add(d); doors.push({ d, sx, base: 0, slide: 0.262, shake: 0.004 }); }
+    topY = GS.h * S - 0.6;
+  } else {
   for (const sx of [-1, 1]) { const post = boxMesh(0.8, 3.0, 1.1, steel); post.position.set(sx * (W / 2 + 0.25), 1.5, 0); g.add(post); }
   const beam = boxMesh(W + 1.3, 0.45, 1.0, steel); beam.position.y = 3.0; g.add(beam);
-  const doors = []; for (const sx of [-1, 1]) { const d = new THREE.Group(); const plate = boxMesh(W / 2, 2.2, 0.35, [doorM, doorM, doorM, doorM, stripeM, stripeM]); plate.position.y = 1.15; d.add(plate);
-    for (let k = -1; k <= 1; k += 2) { const rib = boxMesh(W / 2 - 0.2, 0.12, 0.45, steel); rib.position.y = 1.15 + k * 0.6; d.add(rib); } d.position.x = sx * W / 4; g.add(d); doors.push({ d, sx }); }
-  const lampM = new THREE.MeshBasicMaterial({ color: 0xff3020 }); const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), lampM); lamp.position.set(0, 3.35, -0.55); g.add(lamp); const ll = new THREE.PointLight(0xff3020, 8, 7, 2); ll.position.set(0, 3.3, -0.9); g.add(ll);
+  for (const sx of [-1, 1]) { const d = new THREE.Group(); const plate = boxMesh(W / 2, 2.2, 0.35, [doorM, doorM, doorM, doorM, stripeM, stripeM]); plate.position.y = 1.15; d.add(plate);
+    for (let k = -1; k <= 1; k += 2) { const rib = boxMesh(W / 2 - 0.2, 0.12, 0.45, steel); rib.position.y = 1.15 + k * 0.6; d.add(rib); } d.position.x = sx * W / 4; g.add(d); doors.push({ d, sx, base: sx * W / 4, slide: W / 2 - 0.15, shake: 0.06 }); } }
+  const lampM = new THREE.MeshBasicMaterial({ color: 0xff3020 }); const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), lampM); lamp.position.set(0, topY, -0.55); lamp.visible = !GS; g.add(lamp); const ll = new THREE.PointLight(0xff3020, 8, 7, 2); ll.position.set(0, topY, -1.4); g.add(ll);
   const T = { type: 'gate', g, pos: V3(x, 0, z), lvl: 1, hp: 0, hpMax: 0, cd: 0, yaw: 0, drop: 1, land: 1, recoil: 0, shots: 0, r: 2.8, doors, lamp, ll, open: 0, broken: false };
   T.hpMax = T.hp = BUILDS.gate.hp * (1 + 1.0 * G.stage) * (1 + 0.1 * hqLv('hp'));
   T.colBox = { x0: x - W / 2, x1: x + W / 2, z0: z - 0.45, z1: z + 0.45, h: 2.2, solid: false, soft: true, gate: true }; T.col = T.colBox; colliders.push(T.colBox); T.closed = true;
   const bg = new THREE.Mesh(hpBarGeo, new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.7, depthTest: false })); const fg = new THREE.Mesh(hpBarGeo, new THREE.MeshBasicMaterial({ color: 0x5aff6a, depthTest: false }));
-  bg.position.set(0, 3.9, 0.2); fg.position.set(0, 3.91, 0.2); bg.scale.x = 1.3; bg.renderOrder = fg.renderOrder = 10; g.add(bg, fg); T.bar = fg; T.barBg = bg; const lv = new THREE.Mesh(new THREE.CircleGeometry(0.16, 12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffc83d, depthTest: false })); lv.position.set(-0.85, 3.92, 0.2); lv.renderOrder = 11; g.add(lv); T.lvDot = lv;
+  bg.position.set(0, topY + 0.8, 0.2); fg.position.set(0, topY + 0.81, 0.2); bg.scale.x = 1.3; bg.renderOrder = fg.renderOrder = 10; g.add(bg, fg); T.bar = fg; T.barBg = bg; const lv = new THREE.Mesh(new THREE.CircleGeometry(0.16, 12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffc83d, depthTest: false })); lv.position.set(-0.85, topY + 0.82, 0.2); lv.renderOrder = 11; g.add(lv); T.lvDot = lv;
   towers.push(T); GATE = T; return T;
 }
 function setGateClosed(T, closed) { if (T.closed === closed) return; T.closed = closed; const i = colliders.indexOf(T.colBox); if (closed && i < 0) colliders.push(T.colBox); if (!closed && i >= 0) colliders.splice(i, 1); FF.dirty = true; sfx('door', 0.4, closed ? 0.8 : 1.1); }
@@ -1484,9 +1510,9 @@ function updateGate(dt) {
   const near = P.alive && Math.hypot(P.pos.x - T.pos.x, P.pos.z - T.pos.z) < 3.6 && !T.broken;
   T.open = clamp(T.open + (near ? dt * 2.2 : -dt * 2.2), 0, 1);
   if (!T.broken) setGateClosed(T, T.open < 0.35);
-  for (const o of T.doors) o.d.position.x = o.sx * (BASE.gateW / 4 + T.open * (BASE.gateW / 2 - 0.15));
+  for (const o of T.doors) o.d.position.x = o.base + o.sx * T.open * o.slide;
   const red = T.broken || T.open < 0.05; T.lamp.material.color.set(red ? 0xff3020 : 0x40ff60); T.ll.color.set(red ? 0xff3020 : 0x40ff60); T.ll.intensity = 6 + Math.sin(G.t * (red ? 6 : 2)) * 3;
-  if (T.hitT > 0) { for (const o of T.doors) o.d.position.z = Math.sin(G.t * 60) * 0.06; } else for (const o of T.doors) o.d.position.z = 0;
+  if (T.hitT > 0) { for (const o of T.doors) o.d.position.z = Math.sin(G.t * 60) * o.shake; } else for (const o of T.doors) o.d.position.z = 0;
 }
 function plotAt(x, z) { let best = null, bd = 1.6; for (const p of plots) { const d = Math.hypot(p.x - x, p.z - z); if (d < bd) { bd = d; best = p; } } return best; }
 
@@ -1803,7 +1829,7 @@ async function startRun(stageIdx) {
   const st = STAGES[stageIdx];
   const needed = new Set([SAVE.hero, ...st.pool.map(p => p[0]), ...st.elite, ...st.boss, 'walker_male', 'walker_female', 'pouncer']);
   let done = 0; const all = [...needed].map(id => loadGLB(id).then(() => { done++; $('lbar').style.width = (done / needed.size * 80) + '%'; }));
-  if (isBase()) for (const id of [...SOLDIER_MODELS, 'm_generator', 'wv_soldier', 'wv_mortar', 'wv_hq', 'wv_goldmine', 'wv_camp', 'wv_barracks']) all.push(loadGLB(id)); all.push(weaponProto('m16'));
+  if (isBase()) for (const id of [...SOLDIER_MODELS, 'm_generator', 'wv_soldier', 'wv_mortar', 'wv_hq', 'wv_goldmine', 'wv_camp', 'wv_barracks', 'wv_gate']) all.push(loadGLB(id)); all.push(weaponProto('m16'));
   all.push(loadGLB('wv_turret'), loadGLB('p_propane'), loadGLB('m_barricade'), weaponProto(SAVE.gun), weaponProto(SAVE.melee || 'machete'), itemProto('medkit'), itemProto('frag'), itemProto('molotov'));
   await Promise.all(all);
   if (isBase()) { await buildOutpost(); hemi.color.set(0xffffff); } else if (st.id === 'yard') await buildYard(); else if (st.id === 'lab') await buildLab(); else await buildStreet();

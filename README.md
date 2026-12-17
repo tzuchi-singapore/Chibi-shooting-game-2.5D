@@ -24,4 +24,4 @@ Optional 3D props: drop `wv_barrel.glb`, `wv_crate.glb`, `wv_drone.glb`, `wv_tur
 - The gate opens when you walk up to it and closes behind you. Go out to fight, grab supply drops and lay traps (🛠 TRAPS: spikes, mines, barricades — outside only).
 - The gate has its own HP and can be upgraded (+durability) or repaired after it falls. Once broken, zombies pour in and attack the HQ and your buildings.
 - Leapers vault the walls; from night 3 some zombies climb over too.
-- Optional `assets/models/wv_gate.glb` (rigged doors) can replace the built-in gate.
+- `assets/models/wv_gate.glb` is the Tripo gate; the game splits its two door leaves from the frame and slides them open.

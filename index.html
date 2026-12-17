@@ -126,6 +126,19 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0c0910;font-family:Ru
 #upBtn{pointer-events:auto;position:absolute;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 150px);background:linear-gradient(#ffe07a,#ff9d1c);color:#2a1600;font-family:Bungee,Impact;font-size:14px;padding:8px 16px;border-radius:14px;box-shadow:0 4px 0 #b25e00;text-align:center;line-height:1.1}
 #upBtn small{font-family:Rubik;font-weight:900;font-size:11px}#upBtn.off{filter:grayscale(.8) brightness(.8)}
 .dn.shield{color:#6af0ff}
+#hqBarOut{position:relative;height:14px;background:rgba(0,0,0,.7);border:2px solid #000;border-radius:7px;overflow:hidden}
+#hqBar{height:100%;width:100%;background:linear-gradient(#7dd8ff,#2a8ad8)}
+#hqTxt{position:absolute;left:0;right:0;top:-1px;text-align:center;font-size:10px;font-weight:900;text-shadow:0 1px 2px #000}
+#nightBtn{pointer-events:auto;position:absolute;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 128px);font-size:17px;padding:10px 22px;background:linear-gradient(#8a7aff,#4a3ad8 55%,#2a1a9a);color:#fff;box-shadow:0 4px 0 #1a0a6a,0 0 24px rgba(120,100,255,.6);text-shadow:0 2px 0 #000;animation:pulse 1.4s infinite;white-space:nowrap}
+#baseCards{pointer-events:auto;position:absolute;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 14px);z-index:6;text-align:center;animation:pop .25s}
+#baseCards .bch{display:inline-block;font-family:Bungee,Impact;font-size:18px;padding:6px 22px;background:linear-gradient(#e05a3a,#a8301a);border-radius:10px;box-shadow:0 3px 0 #5a1408;margin-bottom:6px;text-shadow:0 2px 0 #000}
+#baseCards .bcs{display:flex;gap:7px;justify-content:center}
+#baseCards .bc{flex:1;max-width:124px;background:linear-gradient(#ffe7a0,#e9b44a);color:#3a2200;border:3px solid #fff3c4;border-radius:12px;padding:6px 5px 8px;box-shadow:0 4px 0 #8a5a10,0 8px 18px rgba(0,0,0,.5)}
+#baseCards .bc .bci{font-size:34px;line-height:1.1}#baseCards .bc b{display:block;font-family:Bungee,Impact;font-size:12px;font-weight:400}
+#baseCards .bc small{display:block;font-size:10px;line-height:1.15;min-height:24px;margin:2px 0}#baseCards .bc span{display:inline-block;font-weight:900;background:#3a2200;color:#ffc83d;border-radius:8px;padding:2px 8px;font-size:12px}
+#baseCards .bc.off{filter:grayscale(.85) brightness(.75)}
+.modes{display:flex;gap:8px;margin-bottom:10px}.mode{flex:1;min-height:86px;border-radius:14px;border:3px solid rgba(255,255,255,.15);background:linear-gradient(135deg,#2a4a7a,#141022);background-size:cover;background-position:center;padding:10px;display:flex;flex-direction:column;justify-content:flex-end}
+.mode b{font-family:Bungee,Impact;font-weight:400;font-size:15px;text-shadow:0 2px 0 #000}.mode small{font-size:11px;opacity:.9;text-shadow:0 1px 3px #000}.mode.on{border-color:var(--y);box-shadow:0 0 0 3px rgba(255,200,61,.35)}
 #toast{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 110px);transform:translateX(-50%);background:rgba(0,0,0,.75);border:1.5px solid var(--y);padding:6px 14px;border-radius:12px;font-weight:900;font-size:14px;opacity:0;transition:opacity .25s;white-space:nowrap}
 #toast.on{opacity:1}
 
@@ -190,6 +203,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0c0910;font-family:Ru
       <div id="pauseBtn">❚❚</div>
     </div>
     <div id="xpW"><div id="xpBar"></div><div id="lvTxt">LV 1</div></div>
+    <div id="hqBarW" class="hide"><div id="hqBarOut"><div id="hqBar"></div><span id="hqTxt">🏰 BASE</span></div></div>
     <div id="bossBarW"><div id="bossName">BOSS</div><div id="bossBarOut"><div id="bossBar"></div></div></div>
     <div id="skillsRow"></div>
   </div>
@@ -207,6 +221,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0c0910;font-family:Ru
   <div id="buildBar" class="hide"></div>
   <div id="placeBar" class="hide"><div class="ptxt">Drag to position · time is slowed</div><div class="pbtns"><button class="btn red" id="noBtn">✖</button><button class="btn gray hide" id="rotBtn">⟳</button><button class="btn green" id="okBtn">✔ BUILD</button></div></div>
   <div id="upBtn" class="hide"></div>
+  <button id="nightBtn" class="btn hide">🌙 START NIGHT 1</button>
+  <div id="baseCards" class="hide"></div>
   <div id="banner"></div>
   <div id="bossArrow">➤<span>☠</span></div>
   <div id="toast"></div>

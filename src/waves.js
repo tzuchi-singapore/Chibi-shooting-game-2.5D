@@ -768,11 +768,19 @@ function zombieAI(z, dt) {
   let dir = null; const los = dist < 6 ? (BT && BT.kind === 'hq' ? dist < 3.2 : segBlocked(z.pos.x, z.pos.z, tx, tz) >= 1) : false;
   if (los) dir = toP; else dir = flowDir(z.pos.x, z.pos.z) || toP;
   if (isBase() && !los && !d.boss && GATE && !insideBase(z.pos.x, z.pos.z)) { // fan out across the road, converge only near the gate
-    const gd = Math.hypot(z.pos.x - GATE.pos.x, z.pos.z - GATE.pos.z), f = clamp((gd - 7) / 16, 0, 0.9);
+    const f = (z.stuck || z.wallT > 0) ? 0 : clamp((BASE.z0 - 14 - z.pos.z) / 16, 0, 0.7); // spread out far up the road, fade to a straight walk to the gate in the last ~14 m
     if (f > 0) { const w = z.lane + Math.sin(G.t * 0.6 + z.seed) * 0.35; _dv.set(dir.x - dir.z * w * f, 0, dir.z + dir.x * w * f).normalize(); dir = _dv; } }
+  if (Math.abs(z.pos.x) > MAP.w / 2 + 1 || Math.abs(z.pos.z) > MAP.h / 2 + 1 || !isFinite(z.pos.x + z.pos.z)) { const [sx, sz] = spawnPoint(); z.pos.set(sx, 0, sz); z.rise = 0.6; } // fell outside the map
   // stuck watchdog: no progress toward the player for a while -> relocate near the player (out of view)
   z.chk = (z.chk ?? 0) - dt; if (z.chk <= 0) { if (z.lastD !== undefined && dist > z.lastD - 0.5 && dist > 3 && !z.ab.state && !z.tgtT && z.atkT <= 0) z.stuck = (z.stuck || 0) + 1; else z.stuck = 0; z.lastD = dist; z.chk = 2;
-    if (z.stuck >= 3 && isBase() && (insideBase(z.pos.x, z.pos.z) || z.pos.z > BASE.z0 - 14)) z.stuck = 0; // queuing at the gate / inside: not lost
+    if (isBase() && z.stuck >= 3) {
+      const atGate = Math.abs(z.pos.x - GATE.pos.x) < BASE.gateW / 2 + 4 && z.pos.z > BASE.z0 - 7 && z.pos.z < BASE.z0 + 1;
+      if (atGate && GATE.closed) z.stuck = 0; // queuing at the gate: fine
+      else if (!insideBase(z.pos.x, z.pos.z) && z.pos.z > BASE.z0 - 16) { // jammed against the wall / in a corner: crawl out in front of the gate
+        z.pos.set(GATE.pos.x + rnd(-BASE.gateW / 2 - 2.5, BASE.gateW / 2 + 2.5), 0, BASE.z0 - rnd(4, 7)); z.stuck = 0; z.rise = 0.6; z.lastD = undefined; z.wallT = 0; }
+      else if (insideBase(z.pos.x, z.pos.z) && z.stuck >= 5) { z.pos.set(GATE.pos.x + rnd(-1.5, 1.5), 0, BASE.z0 + 2); z.stuck = 0; z.rise = 0.6; z.lastD = undefined; }
+      else if (insideBase(z.pos.x, z.pos.z)) {} // inside: give it a bit longer
+    }
     if (z.stuck >= 3) { const [sx, sz] = spawnPoint(); z.pos.set(sx, 0, sz); z.stuck = 0; z.rise = 0.6; z.lastD = undefined; } }
   const ab = z.ab; ab.t -= dt;
   // ---- specials ----
@@ -871,7 +879,7 @@ function spawnPoint() {
 function startWave(n) {
   G.wave = n; const st = STAGES[G.stage];
   const elite = n === 3 || n === 6, boss = n === G.maxWave;
-  G.waveTotal = Math.round((isBase() ? (36 + n * 13 + n * n * 3.4 + G.stage * (28 + n * 5)) * 1.4 : 22 + n * 9 + G.stage * 10) * (G.diff ? 1.15 : 1)); G.waveSpawned = 0; G.waveKilled = 0; G.spawnT = 0.5;
+  G.waveTotal = Math.round((isBase() ? (36 + n * 13 + n * n * 3.4 + G.stage * (28 + n * 5)) * 1.4 : 22 + n * 9 + G.stage * 10) * (G.diff ? 1.15 : 1)); G.waveSpawned = 0; G.waveKilled = 0; G.spawnT = 0.5; G.waveStartT = G.t;
   G.waveSpecial = boss ? st.boss.slice() : elite ? st.elite.slice() : [];
   G.waveSpecialKilled = 0; G.waveNeedSpecial = G.waveSpecial.length;
   banner(boss ? (isBase() ? '☠ BOSS INCOMING!' : '⚠ BOSS WAVE ⚠') : elite ? (isBase() ? `🌙 NIGHT ${n} — MINI BOSS` : 'MINI BOSS WAVE') : isBase() ? `🌙 NIGHT ${n}` : `WAVE ${n}`, boss ? 'Survive the horde and take it down!' : elite ? 'Something big is coming…' : '', boss ? '#ff5a3a' : elite ? '#ffc83d' : '#7dff4a');
@@ -891,9 +899,10 @@ function director(dt) {
       queueSpawn(type, x + rnd(-3.5, 3.5), z + rnd(-2.5, 2.5)); G.waveSpawned++;
     }
   }
-  while (spawnQ.length) { const s = spawnQ.shift(); spawnZombie(s.type, s.x, s.z, s.opts).then(zz => { if (zz && s.opts && s.opts.special) zz.special = true; }); }
+  while (spawnQ.length) { const s = spawnQ.shift(); G.pending = (G.pending || 0) + 1; spawnZombie(s.type, s.x, s.z, s.opts).then(zz => { G.pending--; if (zz && s.opts && s.opts.special) zz.special = true; if (!zz && s.opts && s.opts.special) G.waveSpecialKilled++; }, () => { G.pending--; }); }
+  const noneLeft = G.waveSpawned >= G.waveTotal && !spawnQ.length && !G.pending && G.t - (G.waveStartT || 0) > 12 && !zombies.some(z => z.alive);
   // wave complete?
-  if (G.waveSpawned >= G.waveTotal && G.waveKilled >= G.waveTotal && G.waveSpecialKilled >= G.waveNeedSpecial && !G.waveDone) {
+  if (G.waveTotal > 0 && ((G.waveKilled >= G.waveTotal && G.waveSpecialKilled >= G.waveNeedSpecial) || noneLeft) && G.waveSpawned >= G.waveTotal && !G.waveDone) {
     G.waveDone = true;
     if (G.wave >= G.maxWave) { G.magnetAll = 3; later(2.2, () => endRun(true)); }
     else if (isBase()) { banner('🌅 YOU SURVIVED THE NIGHT', '', '#ffd23a'); sfx('win', 0.6); later(2.5, () => startDay(false)); }

@@ -76,6 +76,7 @@ const AFFIX = {
   splitter: { n: 'Splitter', c: 0xb06aff },  // splits into 2 runners on death
 };
 
+const BASE_FAST = { pouncer: 1.2, walker_female: 1.15, hazmat: 1.1, rammer: 1.15, spewer: 1.1 }; // runners in Base Defense
 const ZDEF = {
   walker_male:   { hp: 34, spd: 1.9, dmg: 7, h: 1.45, r: 0.42, xp: 1, coin: 1, pose: 'common' },
   walker_female: { hp: 30, spd: 2.05, dmg: 7, h: 1.4, r: 0.4, xp: 1, coin: 1, pose: 'common' },
@@ -100,7 +101,7 @@ const STAGES = [
   { id: 'street', name: 'Neon Street', sub: 'The city burns. Hold the crossroads.', art: 'linear-gradient(rgba(0,0,0,0) 35%,rgba(10,4,18,.85)),url(assets/waves/stage_street.jpg)',
     pool: [['shopper', 1], ['janitor', 0.8], ['clown', 0.6], ['riot_guard', 0.35, 3], ['pouncer', 0.4, 2], ['spewer', 0.3, 4], ['bloater', 0.25, 5]], elite: ['juggernaut'], boss: ['abomination', 'juggernaut'], hpMul: 5 },
 ];
-const WAVES = 10; // waves mode; base mode uses NIGHTS
+const WAVES = 9; // waves mode; base mode uses NIGHTS
 
 const SKILLS = {
   dmg:      { name: 'Hollow Points', ic: '🩸', d: l => `+15% damage (${15 * l}% total)`, max: 5 },
@@ -618,12 +619,13 @@ function readMove() {
 // ============================================================
 let zid = 0;
 async function spawnZombie(type, x, z, opts = {}) {
-  const d = ZDEF[type]; const g = await loadGLB(type); if (!g || G.state === 'menu') return null;
+  const S = opts.role === 'boss' ? 1.9 : opts.role === 'mini' ? 1.45 : 1; // mini bosses big, the stage boss huge
+  const d = S > 1 ? { ...ZDEF[type], h: ZDEF[type].h * S, r: ZDEF[type].r * S, coin: ZDEF[type].coin * S } : ZDEF[type]; const g = await loadGLB(type); if (!g || G.state === 'menu') return null;
   const c = makeChar(g, d.h * 1.18); c.sh.scale.setScalar(d.r * 3.2); c.root.position.set(x, 0, z); world.add(c.root);
   const st = STAGES[G.stage], D = DIFFS[G.diff]; const wmul = Math.pow(1.12, G.wave - 1) * (1 + 0.02 * G.wave);
-  let hp = d.hp * st.hpMul * D.hp * (d.boss || d.elite ? 1 + 0.12 * G.wave : wmul) * (opts.hpMul || 1) * (isBase() ? 1.15 * Math.pow(1.25, G.wave - 1) * (1 + 0.55 * G.stage) : 1);
-  const zz = { id: ++zid, type, d, c, pos: V3(x, 0, z), vel: V3(), hp, hpMax: hp, alive: true, yaw: 0, atkT: 0, atkCd: 0, slow: 0, burn: 0, hitT: 0, ph: Math.random() * 6, seed: Math.random() * 10,
-    dmg: d.dmg * (1 + 0.07 * G.wave) * (1 + 0.55 * G.stage) * D.dmg, spd: d.spd * rnd(0.9, 1.12) * (1 + 0.04 * G.stage + 0.015 * G.wave) * (D.evolved ? 1.08 : 1) * (isBase() ? 1.12 : 1), ab: { t: rnd(2, 4), state: null }, rise: 0.6, armor: d.armor || 0 };
+  let hp = d.hp * st.hpMul * D.hp * (d.boss || d.elite ? 1 + 0.12 * G.wave : wmul) * (opts.hpMul || 1) * (opts.role === 'boss' ? 1.6 : opts.role === 'mini' ? 1.5 : 1) * (isBase() ? (d.boss || d.elite ? 2 * (1 + 0.45 * G.stage) * (1 + 0.08 * G.wave) : 2.3 * Math.pow(1.25, G.wave - 1) * (1 + 0.55 * G.stage)) : 1);
+  const zz = { id: ++zid, type, d, c, role: opts.role, pos: V3(x, 0, z), vel: V3(), hp, hpMax: hp, alive: true, yaw: 0, atkT: 0, atkCd: 0, slow: 0, burn: 0, hitT: 0, ph: Math.random() * 6, seed: Math.random() * 10,
+    dmg: d.dmg * (1 + 0.07 * G.wave) * (1 + 0.55 * G.stage) * D.dmg * (isBase() ? 2 : 1), spd: d.spd * rnd(0.9, 1.12) * (1 + 0.04 * G.stage + 0.015 * G.wave) * (D.evolved ? 1.08 : 1) * (isBase() ? 1.12 * (BASE_FAST[type] || 1) : 1), ab: { t: rnd(2, 4), state: null }, rise: 0.6, armor: d.armor || 0 };
   if (opts.small) { zz.hp = zz.hpMax = hp * 0.35; zz.spd *= 1.5; c.root.scale.setScalar(0.7); }
   // elite affix roll (not on bosses / minions)
   const ach = 0.02 + (isBase() ? 0.036 : 0.013) * G.wave + 0.05 * G.stage + D.elite + (opts.forceAffix ? 1 : 0);
@@ -747,14 +749,15 @@ function spawnPoint() {
 }
 function startWave(n) {
   G.wave = n; const st = STAGES[G.stage];
-  const elite = n === (isBase() ? 4 : 5), boss = n === G.maxWave;
+  const elite = n === 3 || n === 6, boss = n === G.maxWave;
   G.waveTotal = Math.round((isBase() ? 36 + n * 13 + n * n * 3.4 + G.stage * (28 + n * 5) : 22 + n * 9 + G.stage * 10) * (G.diff ? 1.15 : 1)); G.waveSpawned = 0; G.waveKilled = 0; G.spawnT = 0.5;
   G.waveSpecial = boss ? st.boss.slice() : elite ? st.elite.slice() : [];
-  if (isBase() && !boss) { if (n === 2 || n === 6) G.waveSpecial.push(st.elite[0]); if (n >= 5) G.waveSpecial.push(st.elite[0]); if (n === 7) G.waveSpecial.push(st.boss[0]); } // brutes most nights, a boss preview on night 7
   G.waveSpecialKilled = 0; G.waveNeedSpecial = G.waveSpecial.length;
-  banner(boss ? (isBase() ? '☠ BOSS INCOMING!' : '⚠ BOSS WAVE ⚠') : elite ? (isBase() ? `🌙 NIGHT ${n} — ELITES` : 'ELITE WAVE') : isBase() ? `🌙 NIGHT ${n}` : `WAVE ${n}`, boss ? 'Survive the horde and take it down!' : elite ? 'Something big is coming…' : '', boss ? '#ff5a3a' : elite ? '#ffc83d' : '#7dff4a');
+  banner(boss ? (isBase() ? '☠ BOSS INCOMING!' : '⚠ BOSS WAVE ⚠') : elite ? (isBase() ? `🌙 NIGHT ${n} — MINI BOSS` : 'MINI BOSS WAVE') : isBase() ? `🌙 NIGHT ${n}` : `WAVE ${n}`, boss ? 'Survive the horde and take it down!' : elite ? 'Something big is coming…' : '', boss ? '#ff5a3a' : elite ? '#ffc83d' : '#7dff4a');
+  if (!boss && !elite && n >= 2) { const specials = st.pool.filter(p => (p[2] || 1) > 1 && (p[2] || 1) <= n).map(p => p[0]); const squad = Math.min(2 + Math.floor(n / 2) + G.stage, 9);
+    for (let k = 0; k < squad; k++) later(4 + k * rnd(2.5, 5), () => { if (G.state !== 'play') return; const [x, z] = spawnPoint(); queueSpawn(specials.length ? pick(specials) : pick(st.pool)[0], x, z, { forceAffix: true }); }); }
   sfx(boss || elite ? 'roar_long' : 'horde', 0.5); setTension(boss ? 1 : elite ? 0.7 : 0.35);
-  if (G.waveSpecial.length) setTimeout(() => { if (G.state !== 'play') return; for (const t of G.waveSpecial) { const [x, z] = spawnPoint(); queueSpawn(t, x, z, { special: true }); for (let k = 0; k < 2 + G.stage; k++) queueSpawn(pick(st.pool)[0], x + rnd(-3, 3), z + rnd(-3, 3), { forceAffix: true }); } }, 2500);
+  if (G.waveSpecial.length) setTimeout(() => { if (G.state !== 'play') return; for (const t of G.waveSpecial) { const [x, z] = spawnPoint(); queueSpawn(t, x, z, { special: true, role: boss ? 'boss' : 'mini' }); for (let k = 0; k < 2 + G.stage; k++) queueSpawn(pick(st.pool)[0], x + rnd(-3, 3), z + rnd(-3, 3), { forceAffix: true }); } }, 2500);
 }
 function director(dt) {
   G.spawnT -= dt; const alive = zombies.filter(z => z.alive).length; const cap = isBase() ? (TOUCH ? 75 : 100) : TOUCH ? 45 : 60;
@@ -773,7 +776,7 @@ function director(dt) {
     G.waveDone = true;
     if (G.wave >= G.maxWave) { G.magnetAll = 3; later(2.2, () => endRun(true)); }
     else if (isBase()) { banner('🌅 YOU SURVIVED THE NIGHT', '', '#ffd23a'); sfx('win', 0.6); later(2.5, () => startDay(false)); }
-    else { banner('WAVE CLEAR!', '+ supply drop', '#7dff4a'); sfx('win', 0.6); G.magnetAll = 2.5; dropCrate(); setTension(0.1); G.buildT = 9; later(9, () => { G.waveDone = false; G.buildT = 0; startWave(G.wave + 1); }); later(2, () => banner('🛠 BUILD PHASE', 'Place & upgrade your defences', '#5aff6a')); }
+    else { banner('WAVE CLEAR!', '', '#7dff4a'); sfx('win', 0.6); G.magnetAll = 2.5; setTension(0.1); G.buildT = 9; later(9, () => { G.waveDone = false; G.buildT = 0; startWave(G.wave + 1); }); later(2, () => banner('🛠 BUILD PHASE', 'Place & upgrade your defences', '#5aff6a')); }
   }
 }
 function later(t, fn) { timers.push({ t, fn }); }
@@ -870,11 +873,11 @@ function killZombie(z) {
     for (let i = 0; i < 12; i++) dropGem(z.pos.x + rnd(-2, 2), z.pos.z + rnd(-2, 2), Math.ceil(z.d.xp / 12)); dropCoin(z.pos.x, z.pos.z, z.d.coin);
     if (G.bossZ === z) { G.bossZ = null; $('bossBarW').style.display = 'none'; }
     const others = zombies.find(o => o.alive && (o.d.boss || o.d.elite)); if (others) setBoss(others);
-    if (z.d.elite) dropItem('medkit', z.pos.x + 1, z.pos.z);
+    if (z.role || z.d.elite) { dropItem('medkit', z.pos.x + 1, z.pos.z); const px = clamp(z.pos.x + rnd(-2, 2), -MAP.w / 2 + 3, MAP.w / 2 - 3), pz = clamp(z.pos.z + rnd(-2, 2), -MAP.h / 2 + 3, MAP.h / 2 - 3); later(1.2, () => { dropCrate([px, pz]); toast('🪂 Reward drop incoming!'); }); }
   } else {
     dropGem(z.pos.x, z.pos.z, z.d.xp);
     if (Math.random() < 0.35) dropCoin(z.pos.x + 0.4, z.pos.z, z.d.coin);
-    if (Math.random() < 0.012) dropItem('medkit', z.pos.x, z.pos.z); else if (Math.random() < 0.006) dropItem('magnet', z.pos.x, z.pos.z);
+    if (Math.random() < 0.006) dropItem('magnet', z.pos.x, z.pos.z);
   }
   if (z.affix === 'exploder') { const tp = z.pos.clone(); const tr = teleRing(tp.x, tp.z, 2.8, 0xff8a20); later(0.7, () => { world.remove(tr); explode(tp.x, tp.z, 2.8, z.dmg * 2, { enemy: true }); }); }
   if (z.affix === 'splitter') { for (let k = 0; k < 2; k++) queueSpawn(pick(['walker_male', 'walker_female']), z.pos.x + rnd(-1, 1), z.pos.z + rnd(-1, 1), { small: true }); }
@@ -1350,7 +1353,7 @@ function upgradeNear() { const t = nearT; if (t && t.type === 'gate' && t.broken
 // ============================================================
 //  BASE DEFENSE MODE (Duck Survival style): build by day, defend by night
 // ============================================================
-const NIGHTS = 8;
+const NIGHTS = 9;
 // extra building types used by the base (towers/walls reuse the TD system above)
 Object.assign(BUILDS, {
   goldmine: { name: 'Gold Mine', ic: '⛏️', cost: 80, hp: 450, r: 1.3, range: 0, d: '+gold every morning', eco: true },
@@ -1601,9 +1604,8 @@ function startDay(first) {
     const base = 40 + 10 * G.wave; total += base; for (let k = 0; k < 4; k++) dropCoin(HQ.pos.x + rnd(-2, 2), HQ.pos.z - 3, base / 4); G.magnetAll = 4;
     HQ.hp = Math.min(HQ.hpMax, HQ.hp + HQ.hpMax * 0.15); for (const t of towers) if (!t.temp && t.hpMax && !t.broken) t.hp = Math.min(t.hpMax, t.hp + t.hpMax * 0.25); }
   if (GATE && !GATE.broken) GATE.hp = GATE.hpMax; // engineers patch the dents overnight
-  if (!first) { const sx = rnd(-14, 14), sz = rnd(-16, 12); later(1.5, () => { dropCrate([sx, sz]); toast('📦 Supply drop landed OUTSIDE the gate — go grab it!'); }); }
   const nn = G.wave + 1, cnt = Math.round(24 + nn * 9 + nn * nn * 2.4 + G.stage * (20 + nn * 4)), st = STAGES[G.stage]; const spec = [...new Set(st.pool.filter(p => (p[2] || 1) <= nn).map(p => ZDEF[p[0]].ranged ? '🤮 spitters' : ZDEF[p[0]].leap ? '🐾 leapers' : ZDEF[p[0]].burst ? '💥 bloaters' : ZDEF[p[0]].armor ? '🛡 armored' : null).filter(Boolean))];
-  later(3.2, () => { if (G.phase === 'day') toast(`🔭 Night ${nn}: ~${cnt} zombies${spec.length ? ' · ' + spec.join(' · ') : ''}${nn === 4 ? ' · ELITES' : nn === NIGHTS ? ' · ☠ BOSS' : ''}`); });
+  later(3.2, () => { if (G.phase === 'day') toast(`🔭 Night ${nn}: ~${cnt} zombies${spec.length ? ' · ' + spec.join(' · ') : ''}${nn === 3 || nn === 6 ? ' · 👹 MINI BOSS' : nn === NIGHTS ? ' · ☠ BOSS' : ''}`); });
   if (first) G.intro = 4.5; // fly down the road from the horde's end to your HQ
   banner(first ? '☀ DAY 1 — BUILD YOUR BASE' : `☀ DAY ${G.dayN}`, first ? 'The horde marches down this road to your HQ. Build inside the walls — the gate opens for you.' : `+${Math.round(total)} gold · base repaired 15%`, '#ffd23a');
   $('nightBtn').classList.remove('hide'); $('nightBtn').innerHTML = (G.wave + 1 >= NIGHTS ? '☠ START FINAL NIGHT' : `🌙 START NIGHT ${G.wave + 1}`);
@@ -1951,5 +1953,5 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => { initAudio(); 
   let n = 0; await Promise.all(pre.map(id => loadGLB(id).then(() => { n++; $('lbar').style.width = (n / pre.length * 100) + '%'; })));
   showLoading(false); toMenu(); tick();
   // debug hook for automated tests
-  window.__waves = { G, get P() { return P; }, zombies, startRun, SAVE, applySkill, camera, renderer, scene, update, banner, dropCrate, useUlt, hitBarrel, barrels, turrets, towers, debris, plots, units, get GATE(){return GATE}, insideBase, get HQ(){return HQ}, startNight, buildOnPlot, get curPlot(){return curPlot}, placeTower, startPlacing, confirmPlace, input, useNade, hazards, MAP: () => MAP, moveGhost, upgradeNear, get nearT(){return nearT}, set __b(v){this._b=v}, get __b(){return this._b} };
+  window.__waves = { G, get P() { return P; }, zombies, startRun, SAVE, applySkill, camera, renderer, scene, update, banner, dropCrate, useUlt, hitBarrel, barrels, turrets, towers, debris, plots, units, drops, crates, get GATE(){return GATE}, insideBase, get HQ(){return HQ}, startNight, buildOnPlot, get curPlot(){return curPlot}, placeTower, startPlacing, confirmPlace, input, useNade, hazards, MAP: () => MAP, moveGhost, upgradeNear, get nearT(){return nearT}, set __b(v){this._b=v}, get __b(){return this._b} };
 })();

@@ -1792,8 +1792,9 @@ function updatePlots() {
   if (cardsFor === curPlot) { el.querySelectorAll('.bc').forEach(c => c.classList.toggle('off', P.coins < BUILDS[c.dataset.b].cost)); return; }
   cardsFor = curPlot; const opts = PLOT_OPTS[curPlot.kind];
   el.innerHTML = `<div class="bch">🏗️ Base Construction</div><div class="bcs">${opts.map(k => { const B = BUILDS[k]; return `<div class="bc ${P.coins < B.cost ? 'off' : ''}" data-b="${k}"><div class="bci">${B.ic}</div><b>${B.name}</b><small>${B.d}</small><span>💰 ${B.cost}</span></div>`; }).join('')}</div>`;
-  el.classList.remove('hide'); sfx('ui', 0.4);
-  el.querySelectorAll('.bc').forEach(c => { const go = e => { e.stopPropagation(); e.preventDefault(); buildOnPlot(c.dataset.b); }; c.addEventListener('touchstart', go, { passive: false }); c.addEventListener('mousedown', go); });
+  el.classList.remove('hide', 'armed'); sfx('ui', 0.4); const shownAt = performance.now(); setTimeout(() => el.classList.add('armed'), 450);
+  // a real tap only (press + release on the same card), and not in the first moment after the cards pop up
+  el.querySelectorAll('.bc').forEach(c => { c.addEventListener('touchstart', e => e.stopPropagation(), { passive: true }); c.addEventListener('click', e => { e.stopPropagation(); e.preventDefault(); if (performance.now() - shownAt < 450) return; buildOnPlot(c.dataset.b); }); });
 }
 async function buildOnPlot(type) {
   const p = curPlot; if (!p || p.t) return; const B = BUILDS[type]; if (P.coins < B.cost) { toast(`Need 💰${B.cost} — kill zombies & build Gold Mines`); sfx('dry', 0.5); return; }
@@ -2115,5 +2116,5 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => { initAudio(); 
   let n = 0; await Promise.all(pre.map(id => loadGLB(id).then(() => { n++; $('lbar').style.width = (n / pre.length * 100) + '%'; })));
   showLoading(false); toMenu(); tick();
   // debug hook for automated tests
-  window.__waves = { queueSpawn: (...a) => queueSpawn(...a), placeTower, towers, enemyShots, hazards, G, get P() { return P; }, zombies, startRun, SAVE, applySkill, camera, renderer, scene, update, banner, dropCrate, useUlt, hitBarrel, barrels, turrets, towers, debris, plots, units, drops, crates, get GATE(){return GATE}, insideBase, get HQ(){return HQ}, startNight, buildOnPlot, get curPlot(){return curPlot}, placeTower, startPlacing, confirmPlace, input, useNade, hazards, MAP: () => MAP, moveGhost, upgradeNear, get nearT(){return nearT}, set __b(v){this._b=v}, get __b(){return this._b} };
+  window.__waves = { queueSpawn: (...a) => queueSpawn(...a), placeTower, towers, plots, enemyShots, hazards, G, get P() { return P; }, zombies, startRun, SAVE, applySkill, camera, renderer, scene, update, banner, dropCrate, useUlt, hitBarrel, barrels, turrets, towers, debris, plots, units, drops, crates, get GATE(){return GATE}, insideBase, get HQ(){return HQ}, startNight, buildOnPlot, get curPlot(){return curPlot}, placeTower, startPlacing, confirmPlace, input, useNade, hazards, MAP: () => MAP, moveGhost, upgradeNear, get nearT(){return nearT}, set __b(v){this._b=v}, get __b(){return this._b} };
 })();

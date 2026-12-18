@@ -79,6 +79,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0c0910;font-family:Ru
 #xpW{height:10px;background:rgba(0,0,0,.65);border-radius:6px;overflow:hidden;border:1.5px solid rgba(255,255,255,.3);position:relative}
 #xpBar{height:100%;width:0;background:linear-gradient(90deg,#3affc8,var(--g));box-shadow:0 0 8px var(--g)}
 #lvTxt{position:absolute;left:0;right:0;top:-1px;text-align:center;font-size:9px;font-weight:900;text-shadow:0 1px 1px #000}
+#spdBtn{pointer-events:auto;height:38px;padding:0 9px;border-radius:12px;background:rgba(0,0,0,.55);border:1.5px solid rgba(255,255,255,.25);font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center;color:#fff;margin-right:6px;white-space:nowrap}#spdBtn.on{background:rgba(255,170,30,.85);border-color:#ffd36a;color:#221}
 #pauseBtn{pointer-events:auto;width:38px;height:38px;border-radius:12px;background:rgba(0,0,0,.55);border:1.5px solid rgba(255,255,255,.25);font-size:18px;display:flex;align-items:center;justify-content:center;color:#fff}
 #bossBarW{display:none;margin-top:2px}
 #bossName{font-family:Bungee;font-size:13px;text-align:center;color:#ff7b5c;text-shadow:0 2px 0 #000}
@@ -200,7 +201,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0c0910;font-family:Ru
       <div class="chip" style="font-size:13px;padding:4px 10px 4px 7px"><i>💀</i><span id="killTxt">0</span></div>
       <div id="waveBox"><div id="waveTxt">WAVE 1/9</div><div id="waveBarW"><div id="waveBar"></div></div></div>
       <div class="chip" style="font-size:13px;padding:4px 10px 4px 7px"><i>💰</i><span id="runCoin">0</span></div>
-      <div id="pauseBtn">❚❚</div>
+      <div id="spdBtn">▶1x</div><div id="pauseBtn">❚❚</div>
     </div>
     <div id="xpW"><div id="xpBar"></div><div id="lvTxt">LV 1</div></div>
     <div id="hqBarW" class="hide"><div id="hqBarOut"><div id="hqBar"></div><span id="hqTxt">🏰 BASE</span></div></div>

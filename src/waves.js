@@ -623,9 +623,9 @@ async function spawnZombie(type, x, z, opts = {}) {
   const d = S > 1 ? { ...ZDEF[type], h: ZDEF[type].h * S, r: ZDEF[type].r * S, coin: ZDEF[type].coin * S } : ZDEF[type]; const g = await loadGLB(type); if (!g || G.state === 'menu') return null;
   const c = makeChar(g, d.h * 1.18); c.sh.scale.setScalar(d.r * 3.2); c.root.position.set(x, 0, z); world.add(c.root);
   const st = STAGES[G.stage], D = DIFFS[G.diff]; const wmul = Math.pow(1.12, G.wave - 1) * (1 + 0.02 * G.wave);
-  let hp = d.hp * st.hpMul * D.hp * (d.boss || d.elite ? 1 + 0.12 * G.wave : wmul) * (opts.hpMul || 1) * (opts.role === 'boss' ? 1.6 : opts.role === 'mini' ? 1.5 : 1) * (isBase() ? (d.boss || d.elite ? 2 * (1 + 0.45 * G.stage) * (1 + 0.08 * G.wave) : 2.3 * Math.pow(1.25, G.wave - 1) * (1 + 0.55 * G.stage)) : 1);
+  let hp = d.hp * st.hpMul * D.hp * (d.boss || d.elite ? 1 + 0.12 * G.wave : wmul) * (opts.hpMul || 1) * (opts.role === 'boss' ? 1.6 : opts.role === 'mini' ? 1.5 : 1) * (isBase() ? (d.boss || d.elite ? 3.2 * (1 + 0.5 * G.stage) * (1 + 0.1 * G.wave) : 3.1 * Math.pow(1.26, G.wave - 1) * (1 + 0.6 * G.stage)) : 1);
   const zz = { id: ++zid, type, d, c, role: opts.role, pos: V3(x, 0, z), vel: V3(), hp, hpMax: hp, alive: true, yaw: 0, atkT: 0, atkCd: 0, slow: 0, burn: 0, hitT: 0, ph: Math.random() * 6, seed: Math.random() * 10,
-    dmg: d.dmg * (1 + 0.07 * G.wave) * (1 + 0.55 * G.stage) * D.dmg * (isBase() ? 2 : 1), spd: d.spd * rnd(0.9, 1.12) * (1 + 0.04 * G.stage + 0.015 * G.wave) * (D.evolved ? 1.08 : 1) * (isBase() ? 1.12 * (BASE_FAST[type] || 1) : 1), ab: { t: rnd(2, 4), state: null }, rise: 0.6, armor: d.armor || 0 };
+    dmg: d.dmg * (1 + 0.07 * G.wave) * (1 + 0.55 * G.stage) * D.dmg * (isBase() ? 2.5 : 1), spd: d.spd * rnd(0.9, 1.12) * (1 + 0.04 * G.stage + 0.015 * G.wave) * (D.evolved ? 1.08 : 1) * (isBase() ? 1.12 * (BASE_FAST[type] || 1) : 1), ab: { t: rnd(2, 4), state: null }, rise: 0.6, armor: d.armor || 0, lane: rnd(-1, 1) };
   if (opts.small) { zz.hp = zz.hpMax = hp * 0.35; zz.spd *= 1.5; c.root.scale.setScalar(0.7); }
   // elite affix roll (not on bosses / minions)
   const ach = 0.02 + (isBase() ? 0.036 : 0.013) * G.wave + 0.05 * G.stage + D.elite + (opts.forceAffix ? 1 : 0);
@@ -643,8 +643,9 @@ function applyAffix(z, a) {
   z.c.root.scale.multiplyScalar(1.12);
 }
 function setBoss(z) { G.bossZ = z; $('bossBarW').style.display = 'block'; $('bossName').textContent = z.d.name; }
-const _tmp = V3(), _tmp2 = V3();
+const _tmp = V3(), _tmp2 = V3(), _dv = V3();
 function zombieAI(z, dt) {
+  if (z.ab.tele && (G.t - (z.ab.teleT || 0) > 0.2 || (z.ab.state !== 'wind' && z.ab.state !== 'slam'))) clearTele(z.ab); // charge/slam interrupted: never leave the red marker behind
   const d = z.d; const BT = isBase() ? baseTarget(z) : null; const tx = BT ? BT.x : P.pos.x, tz = BT ? BT.z : P.pos.z;
   const toP = _tmp.set(tx - z.pos.x, 0, tz - z.pos.z); const dist = toP.length(); toP.normalize();
   if (z.rise > 0) { z.rise -= dt; return; }
@@ -663,6 +664,9 @@ function zombieAI(z, dt) {
     for (let i = 0; i < 2 + G.stage; i++) { const a = Math.random() * 6.28; queueSpawn(pick(['walker_male', 'pouncer', 'hazmat']), z.pos.x + Math.cos(a) * 4, z.pos.z + Math.sin(a) * 4, { forceAffix: true }); } }
   let dir = null; const los = dist < 6 ? (BT && BT.kind === 'hq' ? dist < 3.2 : segBlocked(z.pos.x, z.pos.z, tx, tz) >= 1) : false;
   if (los) dir = toP; else dir = flowDir(z.pos.x, z.pos.z) || toP;
+  if (isBase() && !los && !d.boss && GATE && !insideBase(z.pos.x, z.pos.z)) { // fan out across the road, converge only near the gate
+    const gd = Math.hypot(z.pos.x - GATE.pos.x, z.pos.z - GATE.pos.z), f = clamp((gd - 7) / 16, 0, 0.9);
+    if (f > 0) { const w = z.lane + Math.sin(G.t * 0.6 + z.seed) * 0.35; _dv.set(dir.x - dir.z * w * f, 0, dir.z + dir.x * w * f).normalize(); dir = _dv; } }
   // stuck watchdog: no progress toward the player for a while -> relocate near the player (out of view)
   z.chk = (z.chk ?? 0) - dt; if (z.chk <= 0) { if (z.lastD !== undefined && dist > z.lastD - 0.5 && dist > 3 && !z.ab.state && !z.tgtT && z.atkT <= 0) z.stuck = (z.stuck || 0) + 1; else z.stuck = 0; z.lastD = dist; z.chk = 2;
     if (z.stuck >= 3 && isBase() && (insideBase(z.pos.x, z.pos.z) || z.pos.z > BASE.z0 - 14)) z.stuck = 0; // queuing at the gate / inside: not lost
@@ -738,7 +742,7 @@ function animZombie(z, dt) {
 const spawnQ = [];
 function queueSpawn(type, x, z, opts) { spawnQ.push({ type, x, z, opts }); }
 function spawnPoint() {
-  if (isBase()) { const top = -MAP.h / 2; for (let k = 0; k < 30; k++) { const x = rnd(-MAP.w / 2 + 4, MAP.w / 2 - 4), z = rnd(top + 2.5, top + 7); /* only the far end of the road */ const [i, j] = cellOf(x, z); if (!FF.block[j * FF.nx + i] && FF.dist[j * FF.nx + i] < 1e8) return [x, z]; } return [0, top + 4]; }
+  if (isBase()) { const top = -MAP.h / 2; for (let k = 0; k < 30; k++) { const x = rnd(-MAP.w / 2 + 3, MAP.w / 2 - 3), z = rnd(top + 2.5, top + 13); /* spread across the far end of the road */ const [i, j] = cellOf(x, z); if (!FF.block[j * FF.nx + i] && FF.dist[j * FF.nx + i] < 1e8) return [x, z]; } return [0, top + 4]; }
   for (let tries = 0; tries < 40; tries++) {
     const a = Math.random() * Math.PI * 2, r = rnd(15, 24); let x = P.pos.x + Math.cos(a) * r, z = P.pos.z + Math.sin(a) * r * 1.25;
     x = clamp(x, -MAP.w / 2 + 1.5, MAP.w / 2 - 1.5); z = clamp(z, -MAP.h / 2 + 1.5, MAP.h / 2 - 1.5);
@@ -750,7 +754,7 @@ function spawnPoint() {
 function startWave(n) {
   G.wave = n; const st = STAGES[G.stage];
   const elite = n === 3 || n === 6, boss = n === G.maxWave;
-  G.waveTotal = Math.round((isBase() ? 36 + n * 13 + n * n * 3.4 + G.stage * (28 + n * 5) : 22 + n * 9 + G.stage * 10) * (G.diff ? 1.15 : 1)); G.waveSpawned = 0; G.waveKilled = 0; G.spawnT = 0.5;
+  G.waveTotal = Math.round((isBase() ? (36 + n * 13 + n * n * 3.4 + G.stage * (28 + n * 5)) * 1.4 : 22 + n * 9 + G.stage * 10) * (G.diff ? 1.15 : 1)); G.waveSpawned = 0; G.waveKilled = 0; G.spawnT = 0.5;
   G.waveSpecial = boss ? st.boss.slice() : elite ? st.elite.slice() : [];
   G.waveSpecialKilled = 0; G.waveNeedSpecial = G.waveSpecial.length;
   banner(boss ? (isBase() ? '☠ BOSS INCOMING!' : '⚠ BOSS WAVE ⚠') : elite ? (isBase() ? `🌙 NIGHT ${n} — MINI BOSS` : 'MINI BOSS WAVE') : isBase() ? `🌙 NIGHT ${n}` : `WAVE ${n}`, boss ? 'Survive the horde and take it down!' : elite ? 'Something big is coming…' : '', boss ? '#ff5a3a' : elite ? '#ffc83d' : '#7dff4a');
@@ -760,14 +764,14 @@ function startWave(n) {
   if (G.waveSpecial.length) setTimeout(() => { if (G.state !== 'play') return; for (const t of G.waveSpecial) { const [x, z] = spawnPoint(); queueSpawn(t, x, z, { special: true, role: boss ? 'boss' : 'mini' }); for (let k = 0; k < 2 + G.stage; k++) queueSpawn(pick(st.pool)[0], x + rnd(-3, 3), z + rnd(-3, 3), { forceAffix: true }); } }, 2500);
 }
 function director(dt) {
-  G.spawnT -= dt; const alive = zombies.filter(z => z.alive).length; const cap = isBase() ? (TOUCH ? 75 : 100) : TOUCH ? 45 : 60;
+  G.spawnT -= dt; const alive = zombies.filter(z => z.alive).length; const cap = isBase() ? (TOUCH ? 90 : 120) : TOUCH ? 45 : 60;
   if (G.spawnT <= 0 && G.waveSpawned < G.waveTotal && alive < cap) {
     G.spawnT = isBase() ? Math.max(0.06, 0.4 - G.wave * 0.045 - G.stage * 0.04) : Math.max(0.1, 0.55 - G.wave * 0.04 - G.stage * 0.05);
     const st = STAGES[G.stage]; const pool = st.pool.filter(p => (p[2] || 1) <= G.wave);
     const burst = Math.random() < 0.3 + G.wave * 0.02 ? 3 + ((Math.random() * (2 + G.stage)) | 0) : 1; const [x, z] = spawnPoint();
     for (let i = 0; i < burst && G.waveSpawned < G.waveTotal; i++) {
       let tot = pool.reduce((s, p) => s + p[1], 0), r = Math.random() * tot, type = pool[0][0]; for (const p of pool) { r -= p[1]; if (r <= 0) { type = p[0]; break; } }
-      queueSpawn(type, x + rnd(-1.5, 1.5), z + rnd(-1.5, 1.5)); G.waveSpawned++;
+      queueSpawn(type, x + rnd(-3.5, 3.5), z + rnd(-2.5, 2.5)); G.waveSpawned++;
     }
   }
   while (spawnQ.length) { const s = spawnQ.shift(); spawnZombie(s.type, s.x, s.z, s.opts).then(zz => { if (zz && s.opts && s.opts.special) zz.special = true; }); }
@@ -867,6 +871,7 @@ function damageZombie(z, dmg, crit, dir, knockAmt = 0.3, opts = {}) {
   if (z.hp <= 0) killZombie(z);
 }
 function killZombie(z) {
+  clearTele(z.ab);
   z.alive = false; z.deadT = 0; P.kills++; G.waveKilled += z.special ? 0 : 1; if (z.special) G.waveSpecialKilled++;
   if (z.d.boss || z.d.elite) { // big drops
     boomFX(V3(z.pos.x, 0.5, z.pos.z), 4); shake(0.7); sfx('explosion', 0.6);
@@ -963,7 +968,7 @@ function rock(z, tgt) { const m = new THREE.Mesh(rockGeo, new THREE.MeshStandard
 function teleRing(x, z, r, color = 0xff3020) { const m = new THREE.Mesh(flatGeo, MAT.ring.clone()); m.material.color.set(color); m.position.set(x, 0.05, z); m.scale.setScalar(r * 2); world.add(m); return m; }
 function updTele(ab, pos, dir, len) {
   if (!ab.tele) { ab.tele = new THREE.Mesh(flatGeo, MAT.ring.clone()); ab.tele.material.opacity = 0.7; world.add(ab.tele); }
-  const m = ab.tele; m.material.opacity = 0.45 + Math.sin(G.t * 20) * 0.2;
+  ab.teleT = G.t; const m = ab.tele; m.material.opacity = 0.45 + Math.sin(G.t * 20) * 0.2;
   if (dir) { m.material.map = null; m.material.color.set(0xff2010); m.material.opacity = 0.35; m.scale.set(1.8, 1, len); m.position.set(pos.x + dir.x * len / 2, 0.05, pos.z + dir.z * len / 2); m.rotation.y = Math.atan2(dir.x, dir.z); }
   else { m.scale.setScalar(len * 2); m.position.set(pos.x, 0.05, pos.z); }
 }
@@ -1514,7 +1519,9 @@ function repairGate(T) { T.broken = false; T.hp = T.hpMax; for (const o of T.doo
 function updateGate(dt) {
   const T = GATE; if (!T) return;
   // opens for you (and only you), closes behind you — zombies near it can slip through while it's open
-  const near = P.alive && Math.hypot(P.pos.x - T.pos.x, P.pos.z - T.pos.z) < 3.6 && !T.broken;
+  let near = P.alive && Math.hypot(P.pos.x - T.pos.x, P.pos.z - T.pos.z) < 3.6 && !T.broken;
+  // at night the gate stays LOCKED while zombies are pressing on it — they have to break it down
+  if (near && G.phase === 'night' && zombies.some(z => z.alive && z.pos.z < T.pos.z + 0.3 && Math.hypot(z.pos.x - T.pos.x, z.pos.z - T.pos.z) < 7)) { near = false; if (!T.lockMsg || G.t - T.lockMsg > 6) { T.lockMsg = G.t; toast('🔒 Gate locked — zombies outside!'); } }
   T.open = clamp(T.open + (near ? dt * 2.2 : -dt * 2.2), 0, 1);
   if (!T.broken) setGateClosed(T, T.open < 0.35);
   for (const o of T.doors) o.d.position.x = o.base + o.sx * T.open * o.slide;
@@ -1762,12 +1769,13 @@ function tick() {
   let dt = Math.min(0.05, clock.getDelta());
   // adaptive resolution on slow phones
   fpsAcc += dt; fpsN++; if (fpsAcc > 2) { const fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; if (G.state === 'play' && fps < 40 && PR > 1) { lowCount++; if (lowCount >= 2) { PR = Math.max(1, PR - 0.25); renderer.setPixelRatio(PR); resize(); lowCount = 0; } } else lowCount = 0; }
-  if (G.state === 'play' && !G.paused) update(G.placing ? dt * 0.25 : dt);
+  if (G.state === 'play' && !G.paused) { const n = G.placing ? 1 : (SAVE.spd || 1); for (let k = 0; k < n && G.state === 'play'; k++) update(G.placing ? dt * 0.25 : dt); }
   else if (G.state === 'menu') { menuCam(dt); }
   renderer.render(scene, camera);
 }
 function update(dt) {
   G.t += dt;
+  for (const z of zombies) if (z.ab && z.ab.tele && (!z.alive || G.t - (z.ab.teleT || 0) > 0.3)) clearTele(z.ab);
   for (let i = timers.length - 1; i >= 0; i--) { timers[i].t -= dt; if (timers[i].t <= 0) { const f = timers[i].fn; timers.splice(i, 1); f(); } }
   if (G.state !== 'play') return;
   hashAll();
@@ -1875,6 +1883,7 @@ function endRun(win) {
   later(0, () => {}); $('result').classList.remove('hide'); sfx(win ? 'win' : 'roar', 0.7);
 }
 function togglePause() { if (G.state !== 'play' || G.inLv) return; G.paused = !G.paused; $('pause').classList.toggle('hide', !G.paused); }
+$('spdBtn').onclick = () => { SAVE.spd = (SAVE.spd || 1) === 1 ? 2 : 1; save(); $('spdBtn').textContent = SAVE.spd === 2 ? '⏩2x' : '▶1x'; $('spdBtn').classList.toggle('on', SAVE.spd === 2); }; $('spdBtn').textContent = (SAVE.spd || 1) === 2 ? '⏩2x' : '▶1x'; $('spdBtn').classList.toggle('on', SAVE.spd === 2);
 $('pauseBtn').onclick = togglePause; $('resumeBtn').onclick = togglePause;
 $('quitBtn').onclick = () => { $('pause').classList.add('hide'); G.paused = false; endRun(false); };
 $('soundBtn').onclick = () => { SAVE.sound = !SAVE.sound; save(); setMix({ master: SAVE.sound ? 0.8 : 0 }); $('soundBtn').textContent = SAVE.sound ? '🔊 SOUND ON' : '🔇 SOUND OFF'; };

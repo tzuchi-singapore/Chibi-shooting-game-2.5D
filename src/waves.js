@@ -1518,7 +1518,7 @@ Object.assign(BUILDS, {
   camp:     { name: 'Survivor Camp', ic: '⛺', cost: 60, hp: 400, r: 1.3, range: 4, d: '+gold every morning, heals nearby', eco: true },
   barracks: { name: 'Barracks', ic: '🪖', cost: 140, hp: 650, r: 1.3, range: 0, d: 'Trains 3 soldiers who fight with you' },
   mortar:   { name: 'Mortar Tower', ic: '💣', cost: 180, hp: 520, r: 0.9, range: 18, d: 'Long-range splash shells' },
-  spikes:   { name: 'Spike Trap', ic: '🗡️', cost: 50, hp: 0, r: 1.6, range: 0, d: 'Shreds & slows zombies crossing' },
+  spikes:   { name: 'Spike Trap', ic: '🗡️', cost: 50, hp: 320, r: 1.6, range: 0, d: 'Shreds & slows zombies crossing — wears out, upgrade to restore' },
 });
 const PLOT_OPTS = { def: ['turret', 'tesla', 'flamer', 'mortar', 'barracks'], eco: ['goldmine', 'camp', 'barracks'] };
 const TRAPS = ['spikes', 'mines', 'wall']; // placed freely OUTSIDE the walls
@@ -1841,7 +1841,7 @@ function updateBaseTowers(dt) {
     if (t.type === 'goldmine' && t.sparkle && Math.random() < dt * 3) FX.emit({ pos: t.pos.clone().add(t.sparkle).add(V3(rnd(-.4, .4), rnd(0, .3), rnd(-.3, .3))), tex: 'spark', color: 0xffe07a, vel: V3(0, 0.6, 0), life: 0.6, size0: 0.18, size1: 0.02, floor: false });
     if (t.type === 'camp') { if (t.fire && Math.random() < dt * 10) FX.flame(t.pos.clone().add(t.fire), 0.5, 1.2); if (P.alive && t.pos.distanceTo(P.pos) < 4.5) P.hp = Math.min(P.hpMax, P.hp + P.hpMax * 0.02 * dt); }
     if (t.type === 'mortar') updateMortar(t, dt);
-    if (t.type === 'spikes') { t.cd -= dt; if (t.cd <= 0) { t.cd = 0.4; near(t.pos.x, t.pos.z, 2.5, _near); for (const z of _near) if (z.alive && Math.abs(z.pos.x - t.pos.x) < 2.6 && Math.abs(z.pos.z - t.pos.z) < 1.2) { damageZombie(z, 12 * towerPow(t), false, null, 0, { pure: true }); z.slow = Math.max(z.slow, 0.5); } } }
+    if (t.type === 'spikes') { t.cd -= dt; if (t.cd <= 0) { t.cd = 0.4; near(t.pos.x, t.pos.z, 2.5, _near); let wear = 0; for (const z of _near) if (z.alive && Math.abs(z.pos.x - t.pos.x) < 2.6 && Math.abs(z.pos.z - t.pos.z) < 1.2) { damageZombie(z, 12 * towerPow(t), false, null, 0, { pure: true }); z.slow = Math.max(z.slow, 0.5); wear += z.d.boss ? 14 : z.d.elite ? 7 : 2; } if (wear) damageTower(t, wear); } } // every zombie that crosses blunts the spikes
   }
 }
 // realistic mortar: pick the densest cluster, traverse the head, set elevation by range (close = steep), fire, recoil, reload
@@ -2115,5 +2115,5 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => { initAudio(); 
   let n = 0; await Promise.all(pre.map(id => loadGLB(id).then(() => { n++; $('lbar').style.width = (n / pre.length * 100) + '%'; })));
   showLoading(false); toMenu(); tick();
   // debug hook for automated tests
-  window.__waves = { queueSpawn: (...a) => queueSpawn(...a), enemyShots, hazards, G, get P() { return P; }, zombies, startRun, SAVE, applySkill, camera, renderer, scene, update, banner, dropCrate, useUlt, hitBarrel, barrels, turrets, towers, debris, plots, units, drops, crates, get GATE(){return GATE}, insideBase, get HQ(){return HQ}, startNight, buildOnPlot, get curPlot(){return curPlot}, placeTower, startPlacing, confirmPlace, input, useNade, hazards, MAP: () => MAP, moveGhost, upgradeNear, get nearT(){return nearT}, set __b(v){this._b=v}, get __b(){return this._b} };
+  window.__waves = { queueSpawn: (...a) => queueSpawn(...a), placeTower, towers, enemyShots, hazards, G, get P() { return P; }, zombies, startRun, SAVE, applySkill, camera, renderer, scene, update, banner, dropCrate, useUlt, hitBarrel, barrels, turrets, towers, debris, plots, units, drops, crates, get GATE(){return GATE}, insideBase, get HQ(){return HQ}, startNight, buildOnPlot, get curPlot(){return curPlot}, placeTower, startPlacing, confirmPlace, input, useNade, hazards, MAP: () => MAP, moveGhost, upgradeNear, get nearT(){return nearT}, set __b(v){this._b=v}, get __b(){return this._b} };
 })();

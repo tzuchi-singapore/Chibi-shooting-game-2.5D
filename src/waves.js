@@ -1429,16 +1429,16 @@ function updateTowers(dt) { const M = heroMul(); if (FF.dirty) { FF.dirty = fals
       fireBullet(from, a + rnd(-0.05, 0.05), { dmg: 14 * P2, range: 16, pierce: t.lvl - 1 }, M, false); FX.muzzleFlash(from, V3(Math.sin(a), 0, Math.cos(a)), 1.3); sfx('ak', 0.18);
       if (t.shots % 2 === 0) spawnDebris('casing', 'brass', pos.clone().setY(1.1), 1, { dir: V3(Math.cos(a), 0, -Math.sin(a)), speed: 3, up: 3, life: 1.4 }); }
   } else if (t.type === 'flamer') {
-    const R = BUILDS.flamer.range * (1 + 0.1 * (t.lvl - 1)); const best = nearestZombie(pos, R); const aligned = aimTower(t, best, dt, 5);
+    const R = (isBase() ? 10.5 : BUILDS.flamer.range) * (1 + 0.1 * (t.lvl - 1)); const best = nearestZombie(pos, R); const aligned = aimTower(t, best, dt, 5);
     t.tipM.material.emissiveIntensity = 0.5 + Math.random() * 0.4;
     if (best && aligned) { const a = t.yaw, dir = V3(Math.sin(a), 0, Math.cos(a)); const from = t.muzzleL.clone().applyMatrix4(t.head.matrixWorld);
-      for (let k = 0; k < 3; k++) FX.emit({ pos: from.clone(), tex: 'flame', vel: dir.clone().multiplyScalar(rnd(7, 10)).add(V3(rnd(-1.2, 1.2), rnd(0, 1), rnd(-1.2, 1.2))), life: rnd(0.35, 0.55), size0: 0.25, size1: 1.3, drag: 1.5, floor: false });
+      for (let k = 0; k < 3; k++) FX.emit({ pos: from.clone(), tex: 'flame', vel: dir.clone().multiplyScalar(rnd(7, 10) * R / 6).add(V3(rnd(-1.2, 1.2), rnd(0, 1), rnd(-1.2, 1.2))), life: rnd(0.35, 0.55), size0: 0.25, size1: 1.3 * Math.max(1, R / 7), drag: 1.5, floor: false });
       if (t.cd <= 0) { t.cd = 0.2; near(pos.x, pos.z, R + 1, _near); for (const z of _near) { if (!z.alive) continue; const dx = z.pos.x - pos.x, dz = z.pos.z - pos.z, d = Math.hypot(dx, dz); if (d > R + z.d.r) continue; let da = Math.atan2(dx, dz) - a; while (da > Math.PI) da -= 6.283; while (da < -Math.PI) da += 6.283; if (Math.abs(da) > 0.45) continue;
           damageZombie(z, 9 * P2, false, null, 0, { pure: true }); z.burn = Math.max(z.burn, 2.5); z.burnDps = Math.max(z.burnDps || 0, 10 * P2); } if (Math.random() < 0.3) sfx('fire', 0.15); } }
   } else if (t.type === 'tesla') {
     t.orb.material.emissiveIntensity = 1.2 + Math.sin(G.t * 8) * 0.4 + (t.cd > 0.6 ? 2 : 0); t.light.intensity = 4 + Math.sin(G.t * 8) * 2 + (t.cd > 0.6 ? 20 : 0);
     if (Math.random() < dt * 6) { const p0 = t.muzzleL.clone().add(pos); const zig = [p0]; for (let k = 1; k < 4; k++) zig.push(p0.clone().add(V3(rnd(-.4, .4), -k * 0.3, rnd(-.4, .4)))); const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(zig), boltMat); world.add(ln); tracers.push({ m: ln, t: 0.06 }); }
-    if (t.cd <= 0) { const R = BUILDS.tesla.range * (1 + 0.1 * (t.lvl - 1)); const first = nearestZombie(pos, R); if (first) { t.cd = 0.9; teslaFrom(t.muzzleL.clone().add(pos), first, 30 * P2, 3 + t.lvl * 2); } }
+    if (t.cd <= 0) { const R = (isBase() ? 15 : BUILDS.tesla.range) * (1 + 0.1 * (t.lvl - 1)); const first = nearestZombie(pos, R); if (first) { t.cd = 0.9; teslaFrom(t.muzzleL.clone().add(pos), first, 30 * P2, 3 + t.lvl * 2); } }
   } else if (t.type === 'wall') { /* passive: blocks the path */ }
   if (t.temp) { t.t -= dt; if (t.t < 3) { if (Math.random() < dt * 18) FX.emit({ pos: pos.clone().setY(1.3), tex: 'smoke', additive: false, color: 0x2e2b2a, vel: V3(rnd(-.3, .3), 1.6, rnd(-.3, .3)), life: 1.1, size0: 0.25, size1: 1.1, floor: false }); if (Math.random() < dt * 4) FX.sparks(pos.clone().setY(1.0), null, 3); t.g.position.x += Math.sin(G.t * 60) * 0.004 * (3 - t.t); }
     if (t.t <= 0) { explode(pos.x, pos.z, 3.5, 120 * M.dmg * (1 + G.stage), {}); destroyTower(t); } }
